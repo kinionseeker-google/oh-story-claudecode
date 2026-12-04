@@ -12,7 +12,7 @@
 
 ## 2. 索引与量化体检
 
-需读原文时建/校索引，Stage 1/6 量化体检一律跑 `prose-stats`（禁目测估算）：
+需读原文时建/校索引，Stage 1/6 量化体检一律跑 `prose-stats`（禁目测估算；Stage 1 量前三章，Stage 6 把 `--chapters 1-3` 换成 `--chapters all --format markdown` 量全书并给出逐章范围）：
 
 ```text
 node "{story-long-analyze skill 根}/scripts/build_chapter_index.js" --source "{拆文目录}/原文/原文.txt" --output "{拆文目录}/chapter_index.csv" --locator-path "原文/原文.txt"

@@ -437,6 +437,32 @@ function checkBlockingQuality(outline, body) {
     }
   }
 
+  // 世界常理扫描：本书有 设定/世界观/世界常理.md 才跑；命中是可附理由放行的需复核项。
+  const bodyDir = path.dirname(path.resolve(String(body)));
+  const bookRoot = path.basename(bodyDir) === '正文' ? path.dirname(bodyDir) : bodyDir;
+  if (isFile(path.join(bookRoot, '设定', '世界观', '世界常理.md'))) {
+    const worldLogic = path.join(root, 'check-world-logic.js');
+    if (!isFile(worldLogic)) {
+      toolErrors.push({ type: 'TOOL_UNAVAILABLE', tool: 'check-world-logic.js', message: 'missing check-world-logic.js' });
+    } else {
+      const completed = _hooks.runNodeScript(worldLogic, ['--check', '--json', String(body)]);
+      const findings = jsonFindings(completed.stdout || '');
+      if (findings === null || (completed.status !== 0 && completed.status !== 1)) {
+        toolErrors.push({
+          type: 'TOOL_ERROR',
+          tool: 'check-world-logic.js',
+          source: 'world-logic',
+          message:
+            (completed.stderr || '').trim() || `check-world-logic.js exited ${completed.status} without JSON findings`,
+        });
+      } else {
+        for (const finding of findings) {
+          reviewRequired.push({ source: 'world-logic', ...finding, rule_id: finding.type });
+        }
+      }
+    }
+  }
+
   const punctuation = path.join(root, 'normalize-punctuation.js');
   if (!isFile(punctuation)) {
     toolErrors.push({

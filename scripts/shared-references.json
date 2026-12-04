@@ -67,6 +67,41 @@
         "skills/story-review/references/short-deslop.md",
         "skills/story-setup/references/agent-references/short-deslop.md"
       ]
+    },
+    {
+      "name": "long-craft-narrative",
+      "source": "skills/story-long-write/references/craft-narrative.md",
+      "targets": [
+        "skills/story-setup/references/agent-references/craft-narrative.md"
+      ]
+    },
+    {
+      "name": "long-craft-spectacle",
+      "source": "skills/story-long-write/references/craft-spectacle.md",
+      "targets": [
+        "skills/story-setup/references/agent-references/craft-spectacle.md"
+      ]
+    },
+    {
+      "name": "long-craft-worldlogic",
+      "source": "skills/story-long-write/references/craft-worldlogic.md",
+      "targets": [
+        "skills/story-setup/references/agent-references/craft-worldlogic.md"
+      ]
+    },
+    {
+      "name": "long-craft-depth",
+      "source": "skills/story-long-write/references/craft-depth.md",
+      "targets": [
+        "skills/story-setup/references/agent-references/craft-depth.md"
+      ]
+    },
+    {
+      "name": "long-craft-payoff",
+      "source": "skills/story-long-write/references/craft-payoff.md",
+      "targets": [
+        "skills/story-setup/references/agent-references/craft-payoff.md"
+      ]
     }
   ],
   "derived_groups": [],

@@ -35,6 +35,7 @@ const SUBSECTIONS = SUBSECTION_NAMES.map((names) => names[0])
 const FIVE_ACT = ['起因', '发展', '转折', '高潮', '结尾']
 const PLOT_HEADER_FIRST = /^(?:#|序号)$/
 const INTENT_FIELDS = ['目标情绪', '主角目标/关键选择']
+const NARRATIVE_FIELDS = ['这章的讲法', '详略', '松紧']
 const REF_DIR_PREFIX = /^(?:设定|大纲|追踪|正文|读者笔记|对标)\//
 const TEMPLATE_REFERENCES = ['references/flow-outline.md', 'references/outline-reverse-rules.md']
   .filter((rel) => fs.existsSync(path.join(__dirname, '..', rel)))
@@ -212,6 +213,21 @@ function verify(file, projectRoot = null, options = {}) {
     missingActs.length ? `「这章怎么走」缺：${missingActs.join('、')}` : '「这章怎么走」五行齐全',
     '建议在「这章怎么走」写全 起因 / 发展 / 转折 / 高潮 / 结尾',
     '复核章节推进是否完整；过渡章或日常章确不需要严格五段时可保留。',
+    'advisory'
+  ))
+
+  // 讲法与详略：只提醒还没写正文的细纲。已有正文的旧细纲早于这两栏，不追着补。
+  const narrativeMissing = hasExistingChapterProse(file, projectRoot)
+    ? []
+    : NARRATIVE_FIELDS.filter((field) => {
+      const match = text.match(new RegExp(`^\\s*[-*+]\\s*\\*{0,2}${field}\\*{0,2}\\s*[：:]\\s*(.*)$`, 'm'))
+      return !match || match[1].replace(/\[待补充\]|\{[^}]*\}/g, '').replace(/[\s、，,。;；]/g, '').length === 0
+    })
+  checks.push(makeCheck(
+    'outline.narrative-plan', narrativeMissing.length === 0, name,
+    narrativeMissing.length ? `没写或只有占位符：${narrativeMissing.join('、')}` : '「这章的讲法」「详略」「松紧」已写，或本章已有正文不查',
+    '建议写明从哪一刻切入、用哪种讲法，重场是哪一场、哪些一句带过，以及这章是爆发、推进、蓄势、缓冲还是日常；五行只是因果骨架，讲述先后按「这章的讲法」排',
+    '补上缺的这几行即可，其余字段不动；确属一场到底的短章可只写「中段切入」、重场与松紧。',
     'advisory'
   ))
 

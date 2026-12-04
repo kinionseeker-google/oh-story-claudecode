@@ -21,6 +21,7 @@ metadata: {"openclaw":{"source":"https://github.com/zenstory-ai/oh-story-claudec
 | 管理作者习惯 | `references/author-memory.md`（完成即停，不建书不写正文） | — |
 
 - **22 份流派包（按书只读命中 1 份）**：男频 `references/genre-styles/都市脑洞系统.md`、`references/genre-styles/都市日常神豪.md`、`references/genre-styles/都市高武异能.md`、`references/genre-styles/传统玄幻仙侠.md`、`references/genre-styles/玄幻脑洞反套路.md`、`references/genre-styles/历史架空权谋.md`、`references/genre-styles/末世规则科幻.md`、`references/genre-styles/悬疑灵异.md`、`references/genre-styles/西幻游戏同人.md`、`references/genre-styles/动漫男频衍生.md`、`references/genre-styles/官场商战职场.md`、`references/genre-styles/男频年代乡村.md`；女频与双男主 `references/genre-styles/现言脑洞快穿.md`、`references/genre-styles/豪门虐恋追妻.md`、`references/genre-styles/古言宅斗重生.md`、`references/genre-styles/幻想言情仙侠.md`、`references/genre-styles/女频年代军婚.md`、`references/genre-styles/年代种田经商.md`、`references/genre-styles/女频末世天灾囤货.md`、`references/genre-styles/青春甜宠文娱.md`、`references/genre-styles/双男主.md`；兜底 `references/genre-styles/通用长篇.md`。
+- **五份技法手册（按条件读）**：`references/craft-narrative.md` 出卷纲与排细纲必读，写正文讲法非中段切入时读；`references/craft-spectacle.md` 建角色卡、有打斗亮招或新场景时读；`references/craft-worldlogic.md` 定设定时读，本书有 `设定/世界观/世界常理.md` 时写正文也读；`references/craft-depth.md` 定设定与出卷纲时读；`references/craft-payoff.md` 出大纲、卷纲与排细纲时读，交追踪时读「追踪怎么记」。
 - 派 `story-architect` 时主会话读对应流程手册与 `agent-calls.md`；派 `narrative-writer` 时由它按自身读取表读，不得用临时 prompt 替代。写正文/改稿前读本书 `设定/文风.md`。
 - **记下本轮约束**：重读请求、细纲与卷纲，原样记下字数范围、必发生、禁发生、时间锚与停笔点；参考文件不覆盖既定事实，作者字数范围写入细纲「字数范围」。
 
@@ -50,6 +51,9 @@ metadata: {"openclaw":{"source":"https://github.com/zenstory-ai/oh-story-claudec
 | **细纲规划** | "出细纲/补纲/扩纲/写或修改第N章细纲" | 走 `flow-outline.md`；只补/改点名范围，不写正文 |
 | **开书** | "帮我开书"（未限层级） | 定方向 → 定设定 → 出卷纲 → 前 10 章细纲，**最远停在细纲交付，不自动写正文** |
 | **定设定** | "定设定"，或有题材定位缺角色关系 | 走 `flow-opening-plan.md` 定设定后停 |
+| **设定体检** | "检查设定" / "设定体检" / "补世界常理" | 跑 `node {skill 根}/scripts/check-setting-depth.js --project {书目录}`，缺口转成白话选项，作者点头才补，不写正文 |
+| **节奏体检** | "查节奏" / "节奏体检" / "是不是每章都一个样" | 跑 `node {skill 根}/scripts/check-rhythm.js --project {书目录}`，把连着多少章同一个形状、多少章没松过转成白话，作者点头才改细纲，不写正文 |
+| **伏笔与高潮体检** | "查伏笔" / "伏笔体检" / "高潮排得怎么样" | 跑 `node {skill 根}/scripts/check-payoffs.js --project {书目录}`，把到期没收、久未提起、没挂在高潮上的逐条转成白话，作者点头才改，不写正文 |
 | **写指定章** | "写第 N 章" / "写第1章" / "开书并写首章" | 走 `flow-drafting.md` 只写点名章后停；缺前置只补必要设定、卷纲和点名章细纲 |
 | **日更续写** | "日更"/"续写"/"继续写" **且**已有正文与追踪 | 走 `flow-drafting.md` 日更批（默认 2–3 章，单轮 ≤3 章） |
 | **大修** | "修改第X章" / "回炉" / "重写第X章" | 走 `flow-revision.md`；只改细纲不进此流程 |

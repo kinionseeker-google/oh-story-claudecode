@@ -41,6 +41,8 @@ const COMPACT_FIELDS = [
   "概要", "因果", "关键行动", "局面结果", "涉及人物", "信息变化", "状态变化",
   "三维节奏", "章尾钩子", "证据",
 ];
+// 可选章级字段：旧批次与旧摘要没有这几行，缺了不拒收；写了才进摘要，供 craft_digest.js 汇总。
+const OPTIONAL_FIELDS = ["讲法", "日常用词", "出手记录", "场外行动", "取舍", "分场"];
 const POINT_HEADER_RE = /^P(\d+)\s+\*\*(.+?)\*\*\s*[：:]\s*(.+)$/;
 const POINT_TAG_RE = /^主题标签\s*[：:]?\s*([^|｜]*?)\s*[|｜]\s*基调\s*[：:]?\s*(.*?)\s*$/;
 const THEMES = ["爱情", "亲情", "友情", "权力", "金钱", "成长", "复仇", "悬念", "搞笑", "热血", "日常", "其他"];
@@ -69,7 +71,7 @@ const OBS_START = "<!-- BATCH_OBSERVATIONS_START -->";
 const OBS_END = "<!-- BATCH_OBSERVATIONS_END -->";
 const SUMMARY_FIELDS = [
   "概要", "关键事件", "因果", "局面结果", "涉及", "信息变化", "状态变化",
-  "三维节奏", "章尾钩子", "证据",
+  "三维节奏", "章尾钩子", "证据", ...OPTIONAL_FIELDS,
 ];
 const BOM_UTF8 = Buffer.from([0xef, 0xbb, 0xbf]);
 
@@ -802,6 +804,18 @@ function compactField(body, name) {
   return value;
 }
 
+// 可选字段：没写返回空串；写了但还留着模板占位符照样拒收。
+function optionalField(body, name) {
+  const re = new RegExp(`^\\*\\*${escapeRegExp(name)}\\*\\*\\s*[：:]\\s*(\\S.*)$`, "m");
+  const match = re.exec(body);
+  if (!match) return "";
+  const value = match[1].trim();
+  if (PLACEHOLDER_TOKEN_RE.test(value)) {
+    throw new RunError("template_placeholder", name);
+  }
+  return value;
+}
+
 function mapEnum(value, allowed, aliases, fallback = "其他") {
   const trimmed = value.trim();
   const tokens = [trimmed, ...trimmed.split(/[、/，,；;\s]+/)];
@@ -925,6 +939,9 @@ function parseModelOutput(rawText, start, end, inputKind, chapterChars = null) {
     for (const name of COMPACT_FIELDS) {
       fields[name] = compactField(body, name);
     }
+    for (const name of OPTIONAL_FIELDS) {
+      fields[name] = optionalField(body, name);
+    }
     const charCount = chapterChars && Object.prototype.hasOwnProperty.call(chapterChars, chapter) ? chapterChars[chapter] : null;
     const minimum = inputKind === "raw-original" ? minPlotPoints(charCount) : 1;
     const maximum = maxPlotPoints(charCount);
@@ -988,6 +1005,7 @@ function renderSummary(chapter, fields, sourceKind, chapterHash, batchId) {
     `**状态变化**：${fields["状态变化"]}\n\n` +
     `**三维节奏**：${fields["三维节奏"]}\n\n` +
     `**章尾钩子**：${fields["章尾钩子"]}\n\n` +
+    OPTIONAL_FIELDS.filter((name) => fields[name]).map((name) => `**${name}**：${fields[name]}\n\n`).join("") +
     `**证据**：${fields["证据"]}\n\n` +
     `**情节点**：\n\n${pointsBlock}\n`;
   return Buffer.from(text, "utf8");
@@ -1519,8 +1537,6 @@ function digestCommand(args) {
 
 const CHAPTER_HEADING_RE = /^(?:#{1,6}\s+)?(?:正文(?:卷)?\s+)?(?:第\s*[0-9一二三四五六七八九十百千万零〇两]+\s*[章回节卷部集]|序章|楔子|引子|番外|后记|Chapter\s*\d+|\d+[.．、]\s*)/i;
 const AUTHOR_NOTE_START_RE = /^(?:【\s*(?:作者有话说|作者说|PS|非水文|排雷|求票|求收藏|求书架)|作者有话说\s*[：:]?|作者说\s*[：:]|PS\s*[：:])/i;
-const DIALOGUE_SPAN_RE = /“[^”\n]+”|「[^」\n]+」|『[^』\n]+』|"[^"\n]+"/g;
-const PURE_DIALOGUE_RE = /^(?:“[^”\n]+”|「[^」\n]+」|『[^』\n]+』|"[^"\n]+")$/;
 const DIVIDER_LINE_RE = /^[—\-─━_=*~·…\s]{4,}$/;
 
 function round1(value) {
@@ -1534,14 +1550,196 @@ function calcMedian(nums) {
   return sorted.length % 2 ? sorted[mid] : round1((sorted[mid - 1] + sorted[mid]) / 2);
 }
 
-function countSentencesInParagraph(para) {
-  const trimmed = para.trim();
-  if (!trimmed) return 0;
-  const probe = PURE_DIALOGUE_RE.test(trimmed)
-    ? trimmed.slice(1, -1)
-    : trimmed.replace(DIALOGUE_SPAN_RE, "X");
+const QUOTE_PAIRS = { "“": "”", "「": "」", "『": "』" };
+const QUOTE_CHARS_RE = /[“”‘’「」『』"]/g;
+const QUOTE_CARRY_MAX_PARAS = 12;
+const SAMPLE_BREAK = "\u0000SAMPLE_BREAK";
+const SPEECH_LIKE_RE = /[，。！？!?…、]/;
+const ONOMATOPOEIA_RE = /^[滴啪砰咚咔哒哐哗吱嘎叮咚叮当噗咕咕哝嗡嘭嚓轰嚓嗒吱呀咯噔哐当哗啦叮铃嗡嗡咕咚咚咚啪嗒咔嚓咔哒]+$/;
+
+// 标出一段里哪些字在引号内。弯引号与直角引号可以跨段：一段话分几个自然段写时，
+// 引号在第一段开、到后面某段才关。英文直引号分不出开合，只认同一段内成对的。
+function markDialogue(compact, state) {
+  const mask = new Array(compact.length).fill(false);
+  const startedOpen = Boolean(state.open);
+  let carried = startedOpen;
+  let closedCarry = false;
+  let reopenAt = -1;
+  let straightOpen = -1;
+  for (let i = 0; i < compact.length; i += 1) {
+    const ch = compact[i];
+    if (state.open) {
+      mask[i] = true;
+      if (ch === state.open) {
+        state.open = null;
+        state.opener = null;
+        if (carried) closedCarry = true;
+        carried = false;
+      } else if (carried && ch === state.opener && reopenAt < 0) {
+        reopenAt = i;
+      }
+      continue;
+    }
+    if (QUOTE_PAIRS[ch]) {
+      state.open = QUOTE_PAIRS[ch];
+      state.opener = ch;
+      mask[i] = true;
+      continue;
+    }
+    if (ch === '"') {
+      if (straightOpen < 0) {
+        straightOpen = i;
+      } else {
+        for (let k = straightOpen; k <= i; k += 1) mask[k] = true;
+        straightOpen = -1;
+      }
+    }
+  }
+  return { mask, startedOpen, closedCarry, reopenAt };
+}
+
+// 一组连续段落（一章或一段摘录）逐段标对白。引号开着一直没关，多半是原文漏打了后引号：
+// 中途又冒出一个新的前引号、连着十几段没关、或到这组结束还没关，
+// 都只认开引号的那一段，后面的段落按没有引号重新数。
+// 每段都以前引号起头的续写（传统排法）照常算作同一段话。
+function markGroupDialogue(compacts) {
+  const marks = new Array(compacts.length);
+  const state = { open: null, opener: null };
+  let runStart = -1;
+  let resets = 0;
+  for (let i = 0; i < compacts.length; i += 1) {
+    const wasOpen = Boolean(state.open);
+    marks[i] = markDialogue(compacts[i], state);
+    if (!wasOpen) {
+      runStart = state.open ? i : -1;
+      continue;
+    }
+    const conventionReopen = marks[i].reopenAt === 0 && everyContinuationReopensBefore(marks, runStart, i);
+    const strayReopen = marks[i].reopenAt >= 0 && !conventionReopen;
+    const stillCarried = Boolean(state.open) && !marks[i].closedCarry;
+    const tooLong = stillCarried && i - runStart >= QUOTE_CARRY_MAX_PARAS;
+    const atEnd = stillCarried && i === compacts.length - 1;
+    if (strayReopen || tooLong || atEnd) {
+      resets += 1;
+      state.open = null;
+      state.opener = null;
+      i = runStart;
+      runStart = -1;
+      continue;
+    }
+    if (marks[i].closedCarry) runStart = state.open ? i : -1;
+  }
+  if (state.open) resets += 1;
+  return { marks, resets };
+}
+
+function everyContinuationReopensBefore(marks, runStart, upTo) {
+  for (let k = runStart + 1; k < upTo; k += 1) {
+    if (marks[k].reopenAt !== 0) return false;
+  }
+  return true;
+}
+
+function dialogueRuns(compact, mask) {
+  const runs = [];
+  let start = -1;
+  for (let i = 0; i <= compact.length; i += 1) {
+    const on = i < compact.length && mask[i];
+    if (on && start < 0) start = i;
+    if (!on && start >= 0) {
+      runs.push({ start, text: compact.slice(start, i) });
+      start = -1;
+    }
+  }
+  return runs;
+}
+
+function countSentencesInParagraph(compact, mask) {
+  if (!compact) return 0;
+  let probe = "";
+  if (mask.every(Boolean)) {
+    probe = compact.replace(QUOTE_CHARS_RE, "");
+  } else {
+    let inRun = false;
+    for (let i = 0; i < compact.length; i += 1) {
+      if (mask[i]) {
+        if (!inRun) probe += "X";
+        inRun = true;
+      } else {
+        probe += compact[i];
+        inRun = false;
+      }
+    }
+  }
   const matches = probe.match(/[。！？!?]+/g);
   return matches ? matches.length : 1;
+}
+
+const VERSE_CUE_RE = /有诗为证|有赋为证|诗曰|赞曰|歌曰|偈曰|词曰/g;
+
+// 五言、七言句：一段里两到八个等长分句、全是汉字。四言与长短句和排比、对仗的叙述分不开，不认。
+function verseClauses(compact) {
+  const parts = compact.replace(QUOTE_CHARS_RE, "").split(/[，。；！？、,.!?：:]/).filter((x) => x.length);
+  if (parts.length < 2 || parts.length > 8) return 0;
+  const size = parts[0].length;
+  if (size !== 5 && size !== 7) return 0;
+  for (const part of parts) {
+    if (part.length !== size || !/^[\u4e00-\u9fff]+$/.test(part)) return 0;
+  }
+  return parts.length;
+}
+
+// 成段的诗：连着两段以上都是五七言句，或一段里就有四句以上。单独一行两句的对句容易是巧合，不算。
+function findVerseBlocks(group, marks) {
+  const blocks = [];
+  let start = -1;
+  let strong = false;
+  const close = (end) => {
+    if (start >= 0 && (end - start >= 2 || strong)) {
+      let spoken = 0;
+      for (let k = start; k < end; k += 1) {
+        if (marks[k].mask.length && marks[k].mask.every(Boolean)) spoken += 1;
+      }
+      const head = start < 3 || start < group.length * 0.1;
+      const tail = !head && (end > group.length - 3 || end > group.length * 0.9);
+      blocks.push({
+        lines: end - start,
+        position: head ? "head" : tail ? "tail" : "middle",
+        in_speech: spoken * 2 > end - start,
+        first_line: group[start],
+      });
+    }
+    start = -1;
+    strong = false;
+  };
+  for (let i = 0; i < group.length; i += 1) {
+    const clauses = verseClauses(group[i]);
+    if (clauses) {
+      if (start < 0) start = i;
+      if (clauses >= 4) strong = true;
+    } else {
+      close(i);
+    }
+  }
+  close(group.length);
+  return blocks;
+}
+
+function percentile(sorted, fraction) {
+  if (!sorted.length) return 0;
+  return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * fraction))];
+}
+
+function spreadOf(values) {
+  const sorted = values.filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
+  if (!sorted.length) return null;
+  return {
+    min: sorted[0],
+    p25: percentile(sorted, 0.25),
+    median: calcMedian(sorted),
+    p75: percentile(sorted, 0.75),
+    max: sorted[sorted.length - 1],
+  };
 }
 
 function cleanSampleLines(rawLines) {
@@ -1551,14 +1749,31 @@ function cleanSampleLines(rawLines) {
     const t = raw.trim();
     if (/^```/.test(t)) {
       inFence = !inFence;
+      out.push(SAMPLE_BREAK);
       continue;
     }
-    if (!inFence && (/^<!--[\s\S]*-->$/.test(t) || /^#{1,6}\s+/.test(t) || /^(?:source_locator|基调|示范点|出处)\s*[：:]/.test(t))) {
+    if (!inFence && /^#{1,6}\s+/.test(t)) {
+      out.push(SAMPLE_BREAK);
+      continue;
+    }
+    if (!inFence && (/^<!--[\s\S]*-->$/.test(t) || /^(?:source_locator|基调|示范点|出处)\s*[：:]/.test(t))) {
       continue;
     }
     out.push(raw);
   }
   return out;
+}
+
+function splitSampleGroups(paragraphs) {
+  const groups = [[]];
+  for (const para of paragraphs) {
+    if (para === SAMPLE_BREAK) {
+      if (groups[groups.length - 1].length) groups.push([]);
+    } else {
+      groups[groups.length - 1].push(para);
+    }
+  }
+  return groups.filter((group) => group.length);
 }
 
 function extractBodyParagraphs(rawLines, options = {}) {
@@ -1591,15 +1806,22 @@ function extractBodyParagraphs(rawLines, options = {}) {
   return { paragraphs: kept, authorNoteLines };
 }
 
+// paragraphs 可以是一组段落，也可以是多组（每章一组、每段摘录一组）：引号只在组内跨段，不跨组。
 function computeProseMetrics(paragraphs, authorNoteLines = 0) {
-  const paraLens = paragraphs.map((p) => p.replace(/\s+/g, "").length).filter((n) => n > 0);
-  const paraCount = paraLens.length;
-  const charCount = paraLens.reduce((sum, n) => sum + n, 0);
+  const groups = (Array.isArray(paragraphs[0]) ? paragraphs : [paragraphs])
+    .map((group) => group.map((p) => String(p).replace(/\s+/g, "")).filter((p) => p.length > 0))
+    .filter((group) => group.length);
+  const paraLens = [];
+  const sentenceLens = [];
+  let charCount = 0;
   let le30 = 0;
   let le50 = 0;
   let gt80 = 0;
   let singleSentence = 0;
   let dialogueChars = 0;
+  let dialogueParas = 0;
+  let dialogueOwnParas = 0;
+  let quoteResets = 0;
   let exclaimCount = 0;
   let questionCount = 0;
   let emDashCount = 0;
@@ -1608,55 +1830,77 @@ function computeProseMetrics(paragraphs, authorNoteLines = 0) {
   let cumulativeChars = 0;
   let firstPersonCount = 0;
   let thirdPersonCount = 0;
+  let verseCueCount = 0;
+  const verseSpots = [];
 
-  for (const para of paragraphs) {
-    const compact = para.replace(/\s+/g, "");
-    const len = compact.length;
-    if (!len) continue;
-    if (len <= 30) le30 += 1;
-    if (len <= 50) le50 += 1;
-    if (len > 80) gt80 += 1;
-    if (countSentencesInParagraph(para) <= 1) singleSentence += 1;
+  for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
+    const group = groups[groupIndex];
+    const { marks, resets } = markGroupDialogue(group);
+    quoteResets += resets;
+    for (const block of findVerseBlocks(group, marks)) verseSpots.push({ group: groupIndex, ...block });
+    for (let index = 0; index < group.length; index += 1) {
+      const compact = group[index];
+      const { mask } = marks[index];
+      const len = compact.length;
+      paraLens.push(len);
+      charCount += len;
+      if (len <= 30) le30 += 1;
+      if (len <= 50) le50 += 1;
+      if (len > 80) gt80 += 1;
+      if (countSentencesInParagraph(compact, mask) <= 1) singleSentence += 1;
 
-    DIALOGUE_SPAN_RE.lastIndex = 0;
-    let m;
-    while ((m = DIALOGUE_SPAN_RE.exec(compact)) !== null) {
-      const inner = m[0].slice(1, -1).trim();
-      const isQuotedOnomatopoeia =
-        inner.length > 0 &&
-        inner.length <= 2 &&
-        /^[滴啪砰咚咔哒哐哗吱嘎叮咚叮当噗咕咕哝嗡嘭嚓轰嚓嗒吱呀咯噔哐当哗啦叮铃嗡嗡咕咚咚咚啪嗒咔嚓咔哒]+$/.test(inner);
-      if (firstDialoguePos === null && inner.length > 0 && !isQuotedOnomatopoeia) {
-        firstDialoguePos = cumulativeChars + m.index + 1;
+      let speechLike = false;
+      for (const run of dialogueRuns(compact, mask)) {
+        const inner = run.text.replace(QUOTE_CHARS_RE, "");
+        const isQuotedOnomatopoeia = inner.length > 0 && inner.length <= 2 && ONOMATOPOEIA_RE.test(inner);
+        if (firstDialoguePos === null && inner.length > 0 && !isQuotedOnomatopoeia) {
+          firstDialoguePos = cumulativeChars + run.start + 1;
+        }
+        dialogueChars += run.text.length;
+        if (inner.length >= 8 || SPEECH_LIKE_RE.test(inner)) speechLike = true;
       }
-      dialogueChars += m[0].length;
+      if (speechLike) {
+        dialogueParas += 1;
+        if (mask.every(Boolean)) dialogueOwnParas += 1;
+      }
+
+      let nonDialogue = "";
+      for (let i = 0; i < len; i += 1) {
+        if (!mask[i]) nonDialogue += compact[i];
+      }
+      const fpMatches = nonDialogue.match(/我/g);
+      const tpMatches = nonDialogue.match(/[他她]/g);
+      if (fpMatches) firstPersonCount += fpMatches.length;
+      if (tpMatches) thirdPersonCount += tpMatches.length;
+
+      const ex = compact.match(/[！!]/g);
+      const qu = compact.match(/[？?]/g);
+      if (ex) exclaimCount += ex.length;
+      if (qu) questionCount += qu.length;
+      if (!DIVIDER_LINE_RE.test(compact)) {
+        const dashes = compact.match(/——/g);
+        if (dashes) emDashCount += dashes.length;
+        for (const piece of compact.replace(QUOTE_CHARS_RE, "").split(/[。！？!?…]+|\.{3,}/)) {
+          if (piece.length) sentenceLens.push(piece.length);
+        }
+      }
+      const ell = compact.match(/……|\.{3,}/g);
+      if (ell) ellipsisCount += ell.length;
+      const cues = compact.match(VERSE_CUE_RE);
+      if (cues) verseCueCount += cues.length;
+
+      cumulativeChars += len;
     }
-
-    const nonDialogue = compact.replace(DIALOGUE_SPAN_RE, "");
-    const fpMatches = nonDialogue.match(/我/g);
-    const tpMatches = nonDialogue.match(/[他她]/g);
-    if (fpMatches) firstPersonCount += fpMatches.length;
-    if (tpMatches) thirdPersonCount += tpMatches.length;
-
-    const ex = compact.match(/[！!]/g);
-    const qu = compact.match(/[？?]/g);
-    if (ex) exclaimCount += ex.length;
-    if (qu) questionCount += qu.length;
-    if (!DIVIDER_LINE_RE.test(para)) {
-      const dashes = compact.match(/——/g);
-      if (dashes) emDashCount += dashes.length;
-    }
-    const ell = compact.match(/……|\.{3,}/g);
-    if (ell) ellipsisCount += ell.length;
-
-    cumulativeChars += len;
   }
 
+  const paraCount = paraLens.length;
   const per1k = charCount > 0 ? 1000 / charCount : 0;
   const per10k = charCount > 0 ? 10000 / charCount : 0;
   const pronounTotal = firstPersonCount + thirdPersonCount;
   const firstPersonRatioPct = pronounTotal > 0 ? round1((firstPersonCount / pronounTotal) * 100) : 0;
   const povGuess = firstPersonCount >= 3 && firstPersonCount > thirdPersonCount ? "第一人称" : "第三人称";
+  const sortedSentences = [...sentenceLens].sort((a, b) => a - b);
+  const sentenceCount = sortedSentences.length;
 
   return {
     char_count: charCount,
@@ -1666,7 +1910,17 @@ function computeProseMetrics(paragraphs, authorNoteLines = 0) {
     para_le_50_pct: paraCount ? round1((le50 / paraCount) * 100) : 0,
     para_gt_80_pct: paraCount ? round1((gt80 / paraCount) * 100) : 0,
     single_sentence_para_pct: paraCount ? round1((singleSentence / paraCount) * 100) : 0,
+    sent_median_chars: calcMedian(sortedSentences),
+    sent_p25_chars: percentile(sortedSentences, 0.25),
+    sent_p75_chars: percentile(sortedSentences, 0.75),
+    sent_le_10_pct: sentenceCount ? round1((sortedSentences.filter((n) => n <= 10).length / sentenceCount) * 100) : 0,
+    sent_ge_40_pct: sentenceCount ? round1((sortedSentences.filter((n) => n >= 40).length / sentenceCount) * 100) : 0,
     dialogue_ratio_pct: charCount ? round1((dialogueChars / charCount) * 100) : 0,
+    dialogue_own_para_pct: dialogueParas ? round1((dialogueOwnParas / dialogueParas) * 100) : 0,
+    unclosed_quote_resets: quoteResets,
+    verse_blocks: verseSpots.length,
+    verse_cue_count: verseCueCount,
+    verse_spots: verseSpots,
     exclaim_per_1k: round1(exclaimCount * per1k),
     question_per_1k: round1(questionCount * per1k),
     exclaim_question_per_1k: round1((exclaimCount + questionCount) * per1k),
@@ -1681,25 +1935,91 @@ function computeProseMetrics(paragraphs, authorNoteLines = 0) {
   };
 }
 
+const PER_CHAPTER_LIST_MAX = 30;
+const VERSE_EXAMPLE_MAX = 6;
+
+// 诗文出现的频率与位置。chapterOf 把组序号换成章号；摘录文件没有章，只给数量。
+function summarizeVerse(metrics, chapterOf, chapterCount) {
+  const spots = metrics.verse_spots || [];
+  delete metrics.verse_spots;
+  const summary = { blocks: spots.length, cue_count: metrics.verse_cue_count };
+  if (!spots.length) return summary;
+  const positions = { head: 0, middle: 0, tail: 0 };
+  let spoken = 0;
+  for (const spot of spots) {
+    positions[spot.position] += 1;
+    if (spot.in_speech) spoken += 1;
+  }
+  summary.positions = positions;
+  summary.in_speech_pct = round1((spoken / spots.length) * 100);
+  const step = Math.max(1, Math.floor(spots.length / VERSE_EXAMPLE_MAX));
+  const picked = spots.filter((_, index) => index % step === 0).slice(0, VERSE_EXAMPLE_MAX);
+  summary.examples = picked.map((spot) => ({
+    ...(chapterOf ? { chapter: chapterOf(spot.group) } : {}),
+    lines: spot.lines,
+    position: spot.position,
+    in_speech: spot.in_speech,
+    first_line: spot.first_line.slice(0, 40),
+  }));
+  if (chapterOf && chapterCount) {
+    summary.chapters_with_verse = new Set(spots.map((spot) => chapterOf(spot.group))).size;
+    summary.chapters_per_block = round1(chapterCount / spots.length);
+  }
+  return summary;
+}
+
 function formatProseStatsMarkdown(payload) {
   const agg = payload.aggregate;
-  const chChars = payload.chapters.length
-    ? payload.chapters.map((c) => `Ch${c.chapter}: ${c.char_count}`).join(" / ")
-    : `${agg.char_count} 字（样本文件）`;
+  const spread = payload.spread || null;
+  const chapterCount = payload.chapter_count || payload.chapters.length;
+  let chChars;
+  if (!chapterCount) {
+    chChars = `${agg.char_count} 字（样本文件）`;
+  } else if (payload.chapters.length && payload.chapters.length <= 6) {
+    chChars = payload.chapters.map((c) => `Ch${c.chapter}: ${c.char_count}`).join(" / ");
+  } else {
+    const cc = spread && spread.char_count;
+    chChars = `${chapterCount} 章共 ${agg.char_count} 字` + (cc ? `；单章中位 ${cc.median} 字（中间一半 ${cc.p25}–${cc.p75}）` : "");
+  }
   const lines = [
     "| 指标 | 实测值 |",
     "|---|---|",
     `| 篇幅字数 | ${chChars} |`,
     `| 段长中位数 | ${agg.para_median_chars} 字 |`,
     `| ≤30 字 / ≤50 字 / >80 字段占比 | ${agg.para_le_30_pct}% / ${agg.para_le_50_pct}% / ${agg.para_gt_80_pct}% |`,
+    `| 句长中位数（中间一半） | ${agg.sent_median_chars} 字（${agg.sent_p25_chars}–${agg.sent_p75_chars} 字） |`,
+    `| ≤10 字短句 / ≥40 字长句占比 | ${agg.sent_le_10_pct}% / ${agg.sent_ge_40_pct}% |`,
     `| 单句成段率 / 对话占比 | ${agg.single_sentence_para_pct}% / ${agg.dialogue_ratio_pct}% |`,
+  ];
+  if (spread && spread.dialogue_ratio_pct) {
+    const d = spread.dialogue_ratio_pct;
+    lines.push(`| 对话占比逐章范围 | 中位 ${d.median}%，中间一半 ${d.p25}%–${d.p75}%（最低 ${d.min}%，最高 ${d.max}%） |`);
+  }
+  lines.push(
+    `| 对白独立成段 | ${agg.dialogue_own_para_pct}%（含对白的段里，整段都是对白的占比） |`,
     `| 人称估计 / ！+？（/千字） | ${agg.pov_guess}（第一人称代词占比 ${agg.first_person_ratio_pct}%） / ${agg.exclaim_question_per_1k}（！${agg.exclaim_per_1k} + ？${agg.question_per_1k}） |`,
     `| 破折号（/万字） / 省略号（/千字） | ${agg.em_dash_per_10k} / ${agg.ellipsis_per_1k} |`,
     `| 首段字数 / 首句对话字位 | ${agg.first_para_chars} 字 / ${agg.first_dialogue_pos === null ? "无对话" : `第 ${agg.first_dialogue_pos} 字`} |`,
-  ];
-  if (payload.author_note_warnings && payload.author_note_warnings.length) {
-    lines.push("", `> 提示：已自动剥离作者有话说段落（${payload.author_note_warnings.join("；")}）`);
+  );
+  const verse = payload.verse;
+  if (verse) {
+    let cell = `${verse.blocks} 首`;
+    if (verse.blocks) {
+      if (verse.chapters_per_block) cell += `，约每 ${verse.chapters_per_block} 章一首（${verse.chapters_with_verse} 章里有）`;
+      cell += `；章首 ${verse.positions.head} / 章中 ${verse.positions.middle} / 章尾 ${verse.positions.tail}；人物口中 ${verse.in_speech_pct}%`;
+    }
+    lines.push(`| 成段诗文（五言七言） / 引诗提示语 | ${cell} / ${verse.cue_count} 处 |`);
+    if (verse.examples && verse.examples.length) {
+      const shown = verse.examples.map((e) => `${e.chapter ? `第${e.chapter}章` : "摘录"}「${e.first_line}」`).join("、");
+      lines.push(`| 诗文所在（供定点读） | ${shown} |`);
+    }
   }
+  const notes = ["句子按句号、问号、叹号、省略号切分；一段话分几个自然段写时，引号内各段都算对白；诗文只认连着两行以上或一行四句以上的五言七言，四言、长短句和散文体引经不计"];
+  if (agg.unclosed_quote_resets) notes.push(`${agg.unclosed_quote_resets} 处前引号没等到后引号，只按开引号那一段计`);
+  if (payload.author_note_warnings && payload.author_note_warnings.length) {
+    notes.push(`已自动剥离作者有话说段落（${payload.author_note_warnings.join("；")}）`);
+  }
+  lines.push("", `> 口径：${notes.join("；")}`);
   return lines.join("\n") + "\n";
 }
 
@@ -1717,7 +2037,8 @@ function proseStatsCommand(args) {
     const rawText = normalized(decodeUtf8Strict(fs.readFileSync(targetPath)));
     const cleaned = cleanSampleLines(rawText.split("\n"));
     const { paragraphs, authorNoteLines } = extractBodyParagraphs(cleaned, { stripTitle: false });
-    const metrics = computeProseMetrics(paragraphs, authorNoteLines);
+    const metrics = computeProseMetrics(splitSampleGroups(paragraphs), authorNoteLines);
+    const verse = summarizeVerse(metrics, null, 0);
     const warnings = authorNoteLines ? [`${path.basename(targetPath)} 含 ${authorNoteLines} 行作者有话说`] : [];
     const payload = {
       ok: true,
@@ -1725,6 +2046,7 @@ function proseStatsCommand(args) {
       file: baseRoot ? relPosix(baseRoot, targetPath) : toPosix(targetPath),
       chapters: [],
       aggregate: metrics,
+      verse,
       author_note_warnings: warnings,
     };
     payload.markdown_table = formatProseStatsMarkdown(payload);
@@ -1733,10 +2055,11 @@ function proseStatsCommand(args) {
 
   const root = requireRoot(args.root);
   const indexRows = readIndex(root, args.index);
-  const window = parseChapterWindow(args.chapters || "1-3");
+  const wholeBook = String(args.chapters || "").trim() === "all";
+  const window = wholeBook ? [1, Infinity] : parseChapterWindow(args.chapters || "1-3");
   const selected = indexRows.filter((row) => row.chapter >= window[0] && row.chapter <= window[1]);
   if (!selected.length) {
-    throw new RunError("range_not_in_index", `${window[0]}-${window[1]}`);
+    throw new RunError("range_not_in_index", wholeBook ? "all" : `${window[0]}-${window[1]}`);
   }
 
   const fileLinesCache = new Map();
@@ -1754,7 +2077,7 @@ function proseStatsCommand(args) {
   };
 
   const chapters = [];
-  const pooledParagraphs = [];
+  const chapterGroups = [];
   let totalAuthorNoteLines = 0;
   const authorNoteWarnings = [];
 
@@ -1766,20 +2089,24 @@ function proseStatsCommand(args) {
       title: row.title || "",
     });
     const metrics = computeProseMetrics(paragraphs, authorNoteLines);
+    delete metrics.verse_spots;
     chapters.push({
       chapter: row.chapter,
       title: row.title || "",
       source_locator: row.source_locator,
       ...metrics,
     });
-    pooledParagraphs.push(...paragraphs);
+    chapterGroups.push(paragraphs);
     totalAuthorNoteLines += authorNoteLines;
     if (authorNoteLines > 0) {
       authorNoteWarnings.push(`第${row.chapter}章含 ${authorNoteLines} 行作者有话说`);
     }
   }
 
-  const aggregate = computeProseMetrics(pooledParagraphs, totalAuthorNoteLines);
+  const aggregate = computeProseMetrics(chapterGroups, totalAuthorNoteLines);
+  // 空章不成组，按有正文的章对回章号。
+  const groupChapters = chapters.filter((c) => c.char_count > 0).map((c) => c.chapter);
+  const verse = summarizeVerse(aggregate, (group) => groupChapters[group], chapters.length);
   if (chapters.length) {
     aggregate.first_para_chars = chapters[0].first_para_chars;
     aggregate.first_dialogue_pos = chapters[0].first_dialogue_pos;
@@ -1789,10 +2116,29 @@ function proseStatsCommand(args) {
     mode: "chapters",
     root: String(root),
     chapter_window: [selected[0].chapter, selected[selected.length - 1].chapter],
+    chapter_count: chapters.length,
     chapters,
     aggregate,
+    verse,
     author_note_warnings: authorNoteWarnings,
   };
+  // 四章以上给出逐章范围：单看一个总数容易把正常的起伏当成偏差。
+  const measured = chapters.filter((c) => c.char_count > 0);
+  if (measured.length >= 4) {
+    payload.spread = {
+      char_count: spreadOf(measured.map((c) => c.char_count)),
+      dialogue_ratio_pct: spreadOf(measured.map((c) => c.dialogue_ratio_pct)),
+      para_median_chars: spreadOf(measured.map((c) => c.para_median_chars)),
+      sent_median_chars: spreadOf(measured.map((c) => c.sent_median_chars)),
+    };
+  }
+  if (chapters.length > PER_CHAPTER_LIST_MAX && !args.perChapter) {
+    payload.chapters = [];
+    payload.chapters_omitted = chapters.length;
+    if (authorNoteWarnings.length > 5) {
+      payload.author_note_warnings = [`${authorNoteWarnings.length} 章含作者有话说`];
+    }
+  }
   payload.markdown_table = formatProseStatsMarkdown(payload);
   return payload;
 }
@@ -1817,8 +2163,8 @@ const SUBCOMMAND_HELP = {
     "usage: manage_analysis_run.js digest --root DIR --part observations|chapters [--chapters A-B] [--fields LIST] [--points none|brief|full]\n\n" +
     "Emit compact observations or chapter summaries for downstream synthesis.\n",
   "prose-stats":
-    "usage: manage_analysis_run.js prose-stats (--root DIR [--index PATH] [--chapters A-B] | --file PATH) [--format json|markdown]\n\n" +
-    "Measure deterministic prose metrics (char count, paragraph median, dialogue ratio, punctuation, POV) with author-note stripping. Defaults to <root>/chapter_index.csv when --root is used.\n",
+    "usage: manage_analysis_run.js prose-stats (--root DIR [--index PATH] [--chapters A-B|all] [--per-chapter] | --file PATH) [--format json|markdown]\n\n" +
+    "Measure deterministic prose metrics (char count, paragraph and sentence length, dialogue ratio incl. speech spanning paragraphs, punctuation, POV) with author-note stripping. --chapters all measures the whole book and reports the per-chapter spread; per-chapter rows are omitted above 30 chapters unless --per-chapter. Defaults to <root>/chapter_index.csv when --root is used.\n",
 };
 
 function printHelp(command = null) {
@@ -1906,6 +2252,7 @@ function parseArgs(argv) {
     } else if (flag === "--next" && command === "plan") args.next = nextInt();
     else if (flag === "--chapters" && (command === "plan" || command === "digest" || command === "prose-stats")) args.chapters = nextVal();
     else if (flag === "--file" && command === "prose-stats") args.file = nextVal();
+    else if (flag === "--per-chapter" && command === "prose-stats") args.perChapter = true;
     else if (flag === "--format" && command === "prose-stats") {
       const v = nextVal();
       if (v !== "json" && v !== "markdown") throw new Error(`invalid_format:${v}`);

@@ -289,6 +289,21 @@ function sliceArc(section, span) {
   });
 }
 
+// 高潮场景表的「章位」可以是一章，也可以是一段（第347-350章）：只留和取用范围有交集的行。
+function sliceClimax(section, span) {
+  if (span === null || span === undefined) {
+    return section.lines;
+  }
+  const [low, high] = span;
+  return section.lines.filter((line) => {
+    if (!/^\s*\|/.test(line)) return true;
+    const first = line.trim().replace(/^\|/, '').split('|')[0];
+    const ranges = [...first.matchAll(/第?\s*(\d+)\s*(?:[-–—~～至]\s*第?\s*(\d+))?\s*章/g)];
+    if (!ranges.length) return true;
+    return ranges.some((found) => Number(found[1]) <= high && low <= Number(found[2] || found[1]));
+  });
+}
+
 function rstrip(str) {
   return str.replace(/\s+$/, '');
 }
@@ -297,8 +312,9 @@ function emitView(sections, chosen, span, keepHistory, note, preamble) {
   const out = preamble && preamble.length ? [rstrip(stripRetired(preamble, keepHistory).join('\n'))] : [];
   for (const section of sections) {
     if (!chosen.has(section)) continue;
-    const body =
-      section.title.includes('情绪弧线') || section.title.includes('排班')
+    const body = section.title.includes('高潮场景')
+      ? sliceClimax(section, span)
+      : section.title.includes('情绪弧线') || section.title.includes('排班')
         ? sliceArc(section, span)
         : section.lines;
     out.push(rstrip(stripRetired(body, keepHistory).join('\n')));
@@ -347,6 +363,56 @@ function cmdCheck(sections, strict = false) {
       problems.push(['E3', where, '剧情段没写单元编号']);
     }
   }
+  // 主题、人物弧线、世界自转与事件后果四处栏目：只告警、不阻断。
+  // 旧卷纲早于这些栏目，是否回补由作者逐条判断；--strict 也不把它们升为问题。
+  const hasTitle = (word) => sections.some((section) => section.title.includes(word));
+  const hasLine = (word) => sections.some((section) => section.lines.some((line) => line.includes(word)));
+  if (!hasLine('这卷把全书的问题推到哪')) {
+    warnings.push(['W3', '全卷', '没写「这卷把全书的问题推到哪」：在「这卷读者等着看什么」里补一行']);
+  }
+  if (!hasTitle('人物弧线')) {
+    warnings.push(['W4', '全卷', '没有「人物弧线」小节：主角与重要人物的卷初、让他变的事、卷末']);
+  }
+  if (!hasTitle('主角不在场时')) {
+    warnings.push(['W5', '全卷', '没有「主角不在场时」小节：谁在推进什么、何时波及主角']);
+  }
+  const unitAftermath = new Map();
+  for (const section of sections) {
+    if (section.kind !== '单元级' || !section.unit || section.status === '已退役') continue;
+    const found = section.lines.some((line) => line.includes('这件事之后什么变了'));
+    unitAftermath.set(section.unit, Boolean(unitAftermath.get(section.unit)) || found);
+  }
+  const withoutAftermath = [...unitAftermath].filter(([, found]) => !found).map(([unit]) => unit);
+  if (withoutAftermath.length) {
+    warnings.push([
+      'W6',
+      '剧情段',
+      `${withoutAftermath.length} 段没写「这件事之后什么变了」（人物、关系、势力处境、旧谜团至少两样）：${withoutAftermath.join('、')}`,
+    ]);
+  }
+  const unitPacing = new Map();
+  for (const section of sections) {
+    if (section.kind !== '单元级' || !section.unit || section.status === '已退役') continue;
+    const found = section.lines.some((line) => line.includes('松紧排布'));
+    unitPacing.set(section.unit, Boolean(unitPacing.get(section.unit)) || found);
+  }
+  const withoutPacing = [...unitPacing].filter(([, found]) => !found).map(([unit]) => unit);
+  if (withoutPacing.length) {
+    warnings.push([
+      'W9',
+      '剧情段',
+      `${withoutPacing.length} 段没写「松紧排布」（按章序写紧与松，每个高潮后至少一章缓）：${withoutPacing.join('、')}`,
+    ]);
+  }
+  // 高潮与伏笔两处：同样只告警。
+  if (!hasTitle('高潮场景')) {
+    warnings.push(['W7', '全卷', '没有「本卷高潮场景」小节：每卷 2–4 处，写清铺垫链、场面、在这里收的伏笔、余波']);
+  }
+  const foreshadowTable = sections.find((section) => section.title.includes('本卷伏笔'));
+  if (foreshadowTable && !foreshadowTable.lines.some((line) => /^\s*\|/.test(line) && line.includes('怎么收'))) {
+    warnings.push(['W8', '全卷', '「本卷伏笔」表没有「打算怎么收」一列：写清落在哪个高潮、用什么方式收']);
+  }
+
   for (const [code, where, message] of [...problems, ...warnings]) {
     process.stdout.write(`${code} ${where} ${message}\n`);
   }

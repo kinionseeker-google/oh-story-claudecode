@@ -431,6 +431,33 @@ class StoryctlCliTests(unittest.TestCase):
         self.assertEqual(result["length"]["status"], "internal_pass")
 
     @unittest.skipUnless(shutil.which("node"), "node absent")
+    def test_world_logic_terms_become_ackable_review_items(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="storyctl-world-logic-") as directory:
+            root = Path(directory)
+            (root / "正文").mkdir()
+            outline = root / "细纲_第001章.md"
+            outline.write_text("- 字数目标：1000 字\n", encoding="utf-8")
+            body = root / "正文" / "第001章_测试.md"
+            body.write_text("## 第1章 测试\n他吹灭油灯，把灵砂收进袖里。\n", encoding="utf-8")
+            # 本书没有世界常理表：不扫，照常通过。
+            self.assertEqual(storyctl.check_blocking_quality(outline, body)["status"], "pass")
+            rules = root / "设定" / "世界观" / "世界常理.md"
+            rules.parent.mkdir(parents=True)
+            rules.write_text(
+                "# 世界常理\n\n## 日常对照表\n| 类别 | 本世界怎么做 | 不该出现的写法 |\n|---|---|---|\n"
+                "| 照明取暖 | 灵灯、月光石 | 油灯、蜡烛 |\n| 钱货交易 | {如：灵石} | {如：铜钱、银两} |\n",
+                encoding="utf-8",
+            )
+            flagged = storyctl.check_blocking_quality(outline, body)
+            self.assertEqual(flagged["status"], "review_required", flagged)
+            self.assertEqual([row["rule_id"] for row in flagged["review_required_items"]], ["world-term"])
+            self.assertEqual(flagged["review_required_items"][0]["line"], 2)
+            self.assertIn("灵灯", flagged["review_required_items"][0]["message"])
+            # 改成本世界的写法后清零；没填的模板占位行（铜钱、银两）不参与扫描。
+            body.write_text("## 第1章 测试\n他按灭灵灯，把铜钱大小的灵砂收进袖里。\n", encoding="utf-8")
+            self.assertEqual(storyctl.check_blocking_quality(outline, body)["status"], "pass")
+
+    @unittest.skipUnless(shutil.which("node"), "node absent")
     def test_deslop_skip_marker_exempts_ai_patterns(self) -> None:
         with tempfile.TemporaryDirectory(prefix="storyctl-deslop-skip-") as directory:
             root = Path(directory)

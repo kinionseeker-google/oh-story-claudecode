@@ -20,6 +20,8 @@ node "{story-long-analyze skill 根}/scripts/manage_analysis_run.js" mark-stage 
 
 按 author-facing「拆文报告.md」直接写人话结论：只综合已落盘的底层结果，不为写报告重读全文，也不复制逐章摘要；每条结论写清看点与用法，再指到对应文件和章节。`source_locator`、证据等级和 `RH/TR/EM` 全量编号留在底层文件，报告里编号只在带人话名时出现。
 
+有 `剧情/取舍.md` 时报告加一节「这本书在问什么」：从全书反复出现的两难里归纳一个问题，写主角、头号对手、关键配角各自的答案，各附两三处章节依据并标证据等级；取舍记录太少或归纳不出来就写「原文未形成明确命题」，不硬凑。有 `剧情/主角不在场时.md` 时用一两句写清这本书里世界怎么自己动、哪几方在推事。
+
 文风尚未生成时，「文风一句话」写明待补；报告落盘并标 `stage5` 后，由 Stage 6 按 [style-profile-generator.md](style-profile-generator.md)「报告回填」补齐。
 
 ## 选题回填

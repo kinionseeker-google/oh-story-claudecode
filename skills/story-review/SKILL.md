@@ -61,15 +61,20 @@ metadata: {"openclaw":{"source":"https://github.com/zenstory-ai/oh-story-claudec
 - 开头新鲜度（仅开篇/前 3 章）：具体人物、处境与赌注抓人（经典爆款切口有冲突即豁免）；空泛灌水 S2/S3。
 - 角色动机：行为合私心与处境压力（女频禁恋爱脑/雌竞/爹味）；失真或纸片反派降智送人头 S1/S2。
 - 对话质量：有信息差与说话语气差异（短篇许直球交锋）；说明书腔或长篇大论单人演讲 S2/S3。
-- 设定一致性：合规则、时间线、线索前置、细节数值与时代/行业常识；冲突 S1/S2。
+- 设定一致性：合规则、时间线、线索前置、细节数值与时代/行业常识（非现实题材按本书世界常理）；冲突 S1/S2。
 - 文字自然度：关键道具与盘算自然（短篇留反应词，女频留 `轻笑/低笑`）；AI 腔、油腻氛围词或无功能材质穿搭空镜摆设过载 S2。
 - 句长节奏：短对话快推，叙述留口语因果与盘算；抽干内心的纯动作碎句或大段文字墙 S2。
 - 标点节奏：叙述默认 `。`，`！` 只留给情绪高潮；旁白动辄刷感叹号、非热血题材满篇咆哮、旁白 `——`/`……` 刷屏或畸形破折号 S3/S2。
 - 格式可读性：段短、对话独立、无多余空行；影响顺读 S3/S2。
 - 剧情循环：紧章目标→真实阻滞→反咬博弈→代价→新期待；松章交代状态变化，零阻力走过场或缺环至少 S2。
-- 高潮构建：高潮章蓄能、落差、兑现有层次；缺铺垫/兑现 S2/S3。
+- 高潮构建：高潮章蓄能、落差、兑现有层次，前后有松下来的章，收了读者等着的东西；缺铺垫/兑现 S2/S3。
 - 关系进展：尺度匹配阶段，无触发跳变 S1/S2（短篇有触发可快翻脸；女频禁真出轨/暴力洗白 HE 与下药强绑）。
-- 伏笔状态：状态可追踪；密度仅提示，致混乱才升 S2+。
+- 身体与随身物：伤在哪只手哪条腿、身上带着几件什么，与角色快照和前文一致；左右写反、伤势凭空好了、物件数量对不上 S2。
+- 伏笔状态：状态可追踪；回收落在一场戏里、收之前读者被提醒过，一句话带过 S3；密度仅提示，致混乱才升 S2+。
+- 人物各有其事：配角与对手带着自己的目的出场；只为衬托主角、无缘由送助攻或送脸 S2/S3（无配角戏不判）。
+- 人物变化（长篇）：大事在言行里留痕；毫无差别或无因突变 S2。
+- 世界自转（长篇）：意外来自别人或势力自己的打算；关键转折靠巧合或势力态度随剧情变 S2。
+- 主题与选择：两难里自己选并付出放弃；旁白台词宣讲道理或选择被代做 S2/S3（无关键选择不判）。
 
 三层去味 fallback：表达清公文/翻译腔、套词复述、没用的环境摆设与纯动作碎句；用笔展交锋、压水戏；故事核依据与场后变化（短篇留偷听/打脸等常见桥段）。只报不改。
 
@@ -90,16 +95,18 @@ metadata: {"openclaw":{"source":"https://github.com/zenstory-ai/oh-story-claudec
 | 短篇 | 知乎盐言（也写作盐选） | `story-review/references/rubrics/zhihu.md`（女频按需并叠 `story-review/references/rubrics/female.md`） |
 | 短篇 | 番茄、七猫、黑岩、小程序、点众、未定、没写 | `story-review/references/rubrics/short-shuang.md`（女频按需并叠 `story-review/references/rubrics/female.md`） |
 
-   短篇同时必读 `story-review/references/short-deslop.md`（覆盖通用去味默认值），并按 `设定.md`「平台基调」核格式、引号与导语。将已加载标准压成 5–12 条审查基准包摘要供 solo/子 Agent 共用。
+   短篇同时必读 `story-review/references/short-deslop.md`（覆盖通用去味默认值），并按 `设定.md`「平台基调」核格式、引号与导语。将已加载标准压成 5–12 条审查基准包摘要供 solo/子 Agent 共用；长篇摘要须保留「人物各有其事」「人物变化」「世界自转」「主题与选择」四条。
 4. **确定性预检（只报告不改稿）**：含本地正文路径时运行本 skill 脚本（`--mode=auto` 对 `正文.md` 自动走 short 模式，非 `正文.md` 短篇传 `--mode=short`）：
    ```bash
    node scripts/normalize-punctuation.js --check --mode=auto <正文文件...>
    node scripts/check-ai-patterns.js --check --fail-on=review_required --mode=auto <正文文件...>
    node scripts/check-degeneration.js --check --fail-on=review_required <正文文件...>
+   node scripts/check-world-logic.js --check <正文文件...>
    ```
    - `normalize-punctuation.js` 的 `ellipsis`、`em-dash`（仅报畸形/粘连破折号，标准 `——` 不报）、`double-hyphen`、`markdown-divider` 归 `format`；`check-ai-patterns.js` 的 `em-dash` 独立归 `prose` 密度复核（二者不再去重），默认 `--quote-mode keep`。
    - `check-ai-patterns.js` 的 `review_required` / `advisory` 作 `prose` 候选，按 `style_resolution` 与 `deslop-guide.md`（短篇叠 `short-deslop.md`）复核后定级。
    - `check-degeneration.js` 的 blocking（复读/截断/占位符/粗体残留/tier1 工程词）归 S1/S2 `prose`（建议重写该段），review_required（屏蔽拼音/作者元信息行）归 S2，advisory 归 S3。
+   - `check-world-logic.js` 只在本书有 `设定/世界观/世界常理.md` 时出结果：命中的 `world-term` 作 `world_logic` 候选，核对是否属于「允许例外的场合」后定级，不属于按 S2。
    - `story-review` 不改正文、设定或大纲（改稿转 `/story-deslop`）；仅 full/lean 追踪维护可动 `追踪/`，分批可写 **.story-review/state.md**。
 
 ## 统一 Findings Schema
@@ -108,7 +115,7 @@ metadata: {"openclaw":{"source":"https://github.com/zenstory-ai/oh-story-claudec
 
 ```yaml
 - severity: S1 | S2 | S3 | S4
-  category: structure | character | prose | consistency | platform | factual | format | causal | rule_boundary
+  category: structure | character | prose | consistency | platform | factual | format | causal | rule_boundary | world_logic
   location: 文件路径:行号 或 章节/段落描述
   evidence: "引用原文或具体证据"
   issue: "问题描述"

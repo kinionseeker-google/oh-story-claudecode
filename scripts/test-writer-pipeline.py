@@ -717,6 +717,165 @@ class PipelineTests(unittest.TestCase):
                 self.assertEqual(style.read_text(encoding='utf-8'), content)
 
 
+    def test_world_logic_table_is_attached_only_when_the_book_has_one(self):
+        # 本书有世界常理表才要求写手先读；没有时只在核对报告里提醒补建。
+        plain = self.build()
+        self.assertEqual(plain.returncode, 0, plain.stderr)
+        self.assertNotIn('——— 世界常理', plain.stdout)
+        self.assertIn('世界常理：本书没有', plain.stdout)
+        self.put('设定/世界观/世界常理.md',
+                 '# 世界常理\n\n## 日常对照表\n| 类别 | 本世界怎么做 | 不该出现的写法 |\n|---|---|---|\n'
+                 '| 照明取暖 | 灵灯、月光石 | 油灯、蜡烛 |\n\n## 允许例外的场合\n凡人城镇。\n')
+        attached = self.build()
+        self.assertEqual(attached.returncode, 0, attached.stderr)
+        self.assertIn('——— 世界常理（动笔前必读）———', attached.stdout)
+        self.assertIn('禀赋与禁区', attached.stdout)
+        self.assertIn('世界常理：本书有', attached.stdout)
+
+    def test_setting_depth_check_reports_gaps_without_blocking(self):
+        # 设定体检只核对栏目有没有填：有缺口照样 exit 0，--strict 才退 1；填上后对应缺口消失。
+        first = self.call('check-setting-depth.js', '--json', '--project', self.book)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        ids = {gap['id'] for gap in json.loads(first.stdout)['gaps']}
+        self.assertIn('theme', ids)
+        self.assertIn('world-logic', ids)
+        self.assertEqual(self.call('check-setting-depth.js', '--strict', '--project', self.book).returncode, 1)
+        self.put('设定/全书梗概.md',
+                 '# 全书梗概\n\n## 这本书在问什么\n- 问题：守住一封信值不值得赔上前程\n- 主角的答案：值\n')
+        self.put('设定/世界观/世界常理.md',
+                 '# 世界常理\n\n## 日常对照表\n| 类别 | 本世界怎么做 | 不该出现的写法 |\n|---|---|---|\n| 照明取暖 | 灵灯 | 油灯、蜡烛 |\n')
+        self.put('设定/角色/配角甲.md', '姓名：配角甲\n他自己要什么：还清旧债\n他信什么：{}\n')
+        second = json.loads(self.call('check-setting-depth.js', '--json', '--project', self.book).stdout)
+        ids = {gap['id'] for gap in second['gaps']}
+        self.assertNotIn('theme', ids)
+        self.assertNotIn('world-logic', ids)
+        depth = ' '.join(gap['message'] for gap in second['gaps'] if gap['id'] == 'character-depth')
+        self.assertIn('他信什么', depth)       # 只有占位符不算填了
+        self.assertNotIn('他自己要什么', depth)
+
+    def test_literary_library_is_opt_in_for_writer_and_setting_check(self):
+        # 诗文典故库是作者选做的：没建时写手 prompt 与设定体检都不提；建了才递给写手、才查角色卡「说话的底色」。
+        plain = self.build()
+        self.assertEqual(plain.returncode, 0, plain.stderr)
+        self.assertNotIn('诗文典故', plain.stdout)
+        before = json.loads(self.call('check-setting-depth.js', '--json', '--project', self.book).stdout)
+        self.assertNotIn('literary', {gap['id'] for gap in before['gaps']})
+        self.put('设定/世界观/诗文典故库.md',
+                 '# 诗文典故库\n\n## 取材范围\n- 可以直接引：道经短句\n- 自己拟：{歌谣}\n\n'
+                 '## 备用条目\n| 内容 | 出处或自拟 | 适合谁 | 适合的场合 | 用在第几章 |\n|---|---|---|---|---|\n')
+        self.put('设定/角色/配角甲.md', '姓名：配角甲\n说话的底色：{引什么}\n')
+        attached = self.build()
+        self.assertEqual(attached.returncode, 0, attached.stderr)
+        self.assertIn('——— 诗文典故（跟着人物用）———', attached.stdout)
+        self.assertIn('现场自拟', attached.stdout)   # 写手可以自己写诗，写了要申报
+        after = json.loads(self.call('check-setting-depth.js', '--json', '--project', self.book).stdout)
+        messages = ' '.join(gap['message'] for gap in after['gaps'] if gap['id'] == 'literary')
+        self.assertIn('备用条目', messages)          # 表里还没有条目
+        self.assertIn('配角甲', messages)            # 只有占位符不算填了「说话的底色」
+        self.assertNotIn('取材范围', messages)       # 取材范围已填一项
+
+    def test_payoff_check_reports_foreshadow_and_climax_gaps_without_blocking(self):
+        # 伏笔与高潮体检只报告：没有高潮表、高潮没收任何伏笔、伏笔久未提起或没有回收计划，都列出来但照样 exit 0。
+        volume = self.book / '大纲' / '卷纲_第1卷.md'
+        volume.write_text(
+            '# 第一卷 卷纲\n\n## 核心信息\n- 章节范围：第1-80章 ｜ 字数目标：20万字\n\n'
+            '## 本卷剧情\n\n### 第一段剧情：码头 <!-- L1-01 -->\n- 章节范围：第1-40章\n- 这段让读者图什么：甲\n\n'
+            '### 第二段剧情：旧宅 <!-- L1-02 -->\n- 章节范围：第41-80章\n- 这段让读者图什么：乙\n\n'
+            '## 本卷高潮场景\n| 章位 | 类型 | 铺垫链 | 场面 | 在这里收的伏笔 | 余波 |\n|---|---|---|---|---|---|\n'
+            '| 第38-40章 | 战斗 | 第30章压迫 | 码头夜战 | F001 | 第41章：歇一章 |\n'
+            '| 第78章 | 揭秘 | 第70章线索 | 旧宅对质 | 无 | 第79章：散场 |\n\n'
+            '## 本卷伏笔\n| 编号 | 伏笔 | 埋在第几章 | 预计第几章收 |\n|---|---|---|---|\n'
+            '| F001 | 那封信是谁寄的 | 第1章 | 第40章 |\n| F002 | 账本缺的那一页 | 第5章 | 第78章 |\n',
+            encoding='utf-8')
+        (self.book / '追踪').mkdir(exist_ok=True)
+        row = lambda ident, **extra: {
+            'id': ident, 'summary': '最新进展', 'planted_chapter': 1, 'planned_resolution_chapter': None,
+            'status': '已埋', 'importance': '高', 'updated_chapter': 3, **extra}
+        (self.book / '追踪' / '_tracking-state.json').write_text(json.dumps({
+            'last_committed_chapter': 70,
+            'foreshadow': {
+                'F001': row('F001', hook='那封信是谁寄的', planned_resolution_chapter=40),
+                'F002': row('F002', hook='账本缺的那一页', planned_resolution_volume=1, updated_chapter=69),
+                'F009': row('F009'),
+            },
+        }, ensure_ascii=False), encoding='utf-8')
+        done = self.call('check-payoffs.js', '--json', '--project', self.book)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        gaps = json.loads(done.stdout)['gaps']
+        by_id = {}
+        for gap in gaps:
+            by_id.setdefault(gap['id'], []).append(' '.join([gap['message'], *gap['items']]))
+        self.assertIn('F001', ' '.join(by_id['overdue']))                 # 计划第 40 章收，已写到第 70 章
+        self.assertIn('F009', ' '.join(by_id['stale']))                   # 67 章没提起
+        self.assertNotIn('F002', ' '.join(by_id['stale']))                # 上一章刚动过
+        self.assertIn('F009', ' '.join(by_id['no-plan']))                 # 章号和卷都没写
+        self.assertNotIn('F002', ' '.join(by_id['no-plan']))              # 写到卷也算有计划
+        self.assertIn('F009', ' '.join(by_id['no-hook']))                 # 老记录没留埋的是什么
+        self.assertIn('F009', ' '.join(by_id['not-in-volume-plan']))      # 写作中新增、卷纲表里没有
+        self.assertIn('第78章', ' '.join(by_id['climax-without-payoff']))  # 这个高潮什么都没收
+        self.assertIn('F002', ' '.join(by_id['not-tied-to-climax']))      # 高重要度却没挂在高潮上
+        self.assertIn('foreshadow-plan-column', by_id)                    # 伏笔表缺「打算怎么收」
+        self.assertEqual(self.call('check-payoffs.js', '--strict', '--project', self.book).returncode, 1)
+        # 取某一章的卷纲时，高潮场景表只留落在这段剧情里的那一行
+        view = self.call('outline_view.js', '--chapter', '39', volume)
+        self.assertEqual(view.returncode, 0, view.stderr)
+        self.assertIn('码头夜战', view.stdout)
+        self.assertNotIn('旧宅对质', view.stdout)
+
+    def test_lookback_list_names_the_chapters_worth_rereading(self):
+        # 回看清单：本章细纲点到的伏笔埋在哪章、落在高潮上的铺垫在哪几章、久未出场的人上次在哪章。
+        self.put('大纲/细纲_第030章.md',
+                 '### 第 30 章：码头夜战\n- 属于哪段剧情：L1-01\n- 目标情绪：憋闷→痛快\n- 主角目标/关键选择：拿回信\n'
+                 '- 埋与收：收 F001\n\n#### 人物关系和出场顺序\n- 出场顺序：主角、配角甲\n')
+        self.put('大纲/卷纲_第一卷.md',
+                 '# 第一卷\n## 本卷剧情\n### 第一段剧情：码头 <!-- L1-01 -->\n- 章节范围：第1-40章\n- 这段让读者图什么：甲\n\n'
+                 '## 本卷高潮场景\n| 章位 | 类型 | 铺垫链 | 场面 | 在这里收的伏笔 | 余波 |\n|---|---|---|---|---|---|\n'
+                 '| 第30章 | 战斗 | 第12章对手压价；第21章主角攒下筹码 | 码头夜战 | F002 | 第31章：歇一章 |\n')
+        row = lambda ident, hook, planted: {
+            'id': ident, 'summary': '最新进展', 'hook': hook, 'planted_chapter': planted,
+            'planned_resolution_chapter': None, 'status': '已埋', 'importance': '高', 'updated_chapter': planted}
+        self.put('追踪/_tracking-state.json', json.dumps({
+            'last_committed_chapter': 29,
+            'foreshadow': {'F001': row('F001', '那封信是谁寄的', 3), 'F002': row('F002', '账本缺的那一页', 8)},
+            'characters': {'配角甲': {}, '主角': {}},
+            'timeline': {},
+        }, ensure_ascii=False))
+        self.put('追踪/逐章记录/第005章.md', '# 第5章\n- 结果：配角甲离开码头。\n')
+        self.put('追踪/逐章记录/第029章.md', '# 第29章\n- 结果：主角赶到码头。\n')
+        built = self.call('build_writer_prompt.js', '--project', self.book, '--chapter', 30, '--allow-gap')
+        self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+        self.assertIn('——— 回看清单', built.stdout)
+        self.assertIn('伏笔 F001「那封信是谁寄的」：埋在第3章', built.stdout)       # 细纲点到的
+        self.assertIn('伏笔 F002「账本缺的那一页」：埋在第8章', built.stdout)       # 高潮场景要在这里收的
+        self.assertIn('高潮铺垫：第12、21章', built.stdout)
+        self.assertIn('配角甲：上次出现在第5章，已隔 25 章', built.stdout)
+        self.assertNotIn('主角：上次出现', built.stdout)                             # 上一章刚出现过
+
+    def test_rhythm_check_reads_outlines_as_one_strip(self):
+        # 节奏体检把细纲连起来看：连着多少章同一个形状、多少章没松过；只报告，--strict 才退 1。
+        outline_dir = self.book / '大纲'
+        for stale in outline_dir.glob('细纲_第*.md'):
+            stale.unlink()
+        for chapter in range(1, 25):
+            pacing = '缓冲' if chapter == 24 else '推进'
+            payoff = '无显性爽点，功能是歇一口气' if chapter == 24 else '当面拆穿'
+            (outline_dir / f'细纲_第{chapter:03d}章.md').write_text(
+                f'## 细纲（第 {chapter} 章）\n\n### 第 {chapter} 章：章名\n- 字数目标：2500 字\n- 爽点：{payoff}\n'
+                f'- 这章的讲法：中段切入\n- 松紧：{pacing}\n\n#### 分场\n- 第一场：甲\n- 第二场：乙\n- 第三场：丙\n',
+                encoding='utf-8')
+        done = self.call('check-rhythm.js', '--json', '--project', self.book)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        result = json.loads(done.stdout)
+        self.assertEqual(result['chapters'], 24)
+        self.assertEqual(result['pacing']['count']['推进'], 23)
+        self.assertEqual(result['pacing']['longest_without_relaxed']['length'], 23)
+        self.assertEqual(result['scenes']['longest_same'], {'length': 24, 'key': 3, 'from': 1, 'to': 24})
+        self.assertEqual(result['payoff']['with_payoff'], 23)
+        ids = {gap['id'] for gap in result['gaps']}
+        self.assertEqual(ids, {'no-relief', 'same-scene-count', 'flat-length', 'payoff-every-chapter', 'same-narrative'})
+        self.assertIn('推' * 23 + '缓', result['strip'][0])
+        self.assertEqual(self.call('check-rhythm.js', '--strict', '--project', self.book).returncode, 1)
+
     def test_architect_brief_carries_only_the_moment_files(self):
         # 开书按作者确认点分时刻：卷纲任务包只带卷纲时刻的流程、模板与流派包，细纲任务包只带细纲时刻的；
         # 主会话不读包，story-architect 在新上下文里只读包和项目文件。
@@ -726,6 +885,8 @@ class PipelineTests(unittest.TestCase):
         text = Path(info['brief']).read_text(encoding='utf-8')
         self.assertEqual(Path(info['brief']).parent, self.book / '.story' / 'work' / '排纲')
         self.assertEqual(info['includes'], ['flow-opening-plan.md（排纲方法）', 'flow-opening-plan.md（大纲与卷纲模板）',
+                                            'craft-narrative.md（三层都不按部就班）', 'craft-depth.md（卷纲怎么排）',
+                                            'craft-payoff.md（大纲与卷纲怎么排）',
                                             'SKILL.md（新增物三级）', '按条件可读（包外）'])
         # 包外读不到 SKILL.md：新增物三级判据随包；条件参考指向 agent-references/benchmark-recall.md。
         bundle = SCRIPTS.parents[1] / 'story-setup' / 'references' / 'agent-references'
@@ -790,6 +951,10 @@ class PipelineTests(unittest.TestCase):
         self.assertIn('### 设定/角色/{名}.md（主角）', outline_text)
         self.assertIn('角色定位：', outline_text)
         self.assertIn('flow-outline.md（细纲与排纲笔记模板）', first['includes'])
+        # 讲法与详略、出手与场面两份技法手册随细纲任务包进包（story-architect 读不到包外文件）。
+        self.assertIn('craft-narrative.md（讲法与详略）', first['includes'])
+        self.assertIn('craft-spectacle.md（细纲怎么标）', first['includes'])
+        self.assertIn('craft-worldlogic.md（细纲怎么核）', first['includes'])
         self.assertIn('排纲笔记', outline_text)
         world = json.loads(self.call('build_architect_brief.py', '--project', self.book, '--task', 'world').stdout)
         world_text = Path(world['brief']).read_text(encoding='utf-8')
@@ -1395,7 +1560,10 @@ class ImportOutlineBriefTests(unittest.TestCase):
             capture_output=True, encoding='utf-8')
         check = view('--check', '--strict')
         self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
-        self.assertIn('问题 0 ／ 告警 0', check.stdout)
+        # 逆向导入的卷纲没有主题、人物弧线、主角不在场时、事件后果、高潮场景、「打算怎么收」与松紧排布七处栏目：
+        # 只出 W3–W9 告警，不算问题。
+        self.assertIn('问题 0 ／ 告警 7', check.stdout)
+        self.assertNotIn('W2 ', check.stdout)
         unit = view('--unit', 'L1-01')
         self.assertEqual(unit.returncode, 0, unit.stderr)
         self.assertIn('这段让读者图什么', unit.stdout)
@@ -1460,7 +1628,8 @@ class VolumeTemplateContractTests(unittest.TestCase):
                 capture_output=True, encoding='utf-8')
             check = run('--check', '--strict')
             self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
-            self.assertIn('问题 0 ／ 告警 0', check.stdout)
+            self.assertIn('问题 0 ／', check.stdout)
+            self.assertNotIn('W2 ', check.stdout)
             unit = run('--unit', 'L1-01')
             self.assertEqual(unit.returncode, 0, unit.stderr)
             self.assertIn('### 第一段剧情：{一句话} <!-- L1-01 -->', unit.stdout)

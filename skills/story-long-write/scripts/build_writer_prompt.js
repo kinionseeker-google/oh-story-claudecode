@@ -416,6 +416,111 @@ function recentTimelineAnchors(project) {
   return { text: body, count: picked.length };
 }
 
+const LOOKBACK_MAX_LINES = 8;
+const LOOKBACK_ABSENT_CHAPTERS = 20;
+const LOOKBACK_SCAN_RECORDS = 300;
+const LOOKBACK_HOOK_CHARS = 36;
+
+function chapterSpans(cell) {
+  const spans = [];
+  const re = /第?\s*(\d+)\s*(?:[-–—~～至]\s*第?\s*(\d+))?\s*章/g;
+  let found;
+  while ((found = re.exec(cell || '')) !== null) spans.push([Number(found[1]), Number(found[2] || found[1])]);
+  return spans;
+}
+
+// 卷纲「本卷高潮场景」里覆盖本章的那几行：取铺垫链提到的章号与要在这里收的伏笔编号。
+function climaxRowsFor(volumes, chapter) {
+  const rows = [];
+  for (const text of volumes) {
+    const lines = text.split(/\r?\n/);
+    const start = lines.findIndex((line) => /^#{1,6}\s/.test(line) && line.includes('高潮场景'));
+    if (start < 0) continue;
+    let header = null;
+    for (let i = start + 1; i < lines.length; i += 1) {
+      if (/^#{1,6}\s/.test(lines[i])) break;
+      if (!/^\s*\|/.test(lines[i])) continue;
+      const cells = lines[i].trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim());
+      if (!header) {
+        header = cells;
+        continue;
+      }
+      if (cells.every((cell) => /^[-:\s]*$/.test(cell))) continue;
+      if (!chapterSpans(cells[0]).some(([low, high]) => low <= chapter && chapter <= high)) continue;
+      const at = (word) => header.findIndex((name) => name.includes(word));
+      rows.push({ setup: cells[at('铺垫')] || '', pays: cells[at('伏笔')] || '' });
+    }
+  }
+  return rows;
+}
+
+// 人物上一次出现在逐章记录里是第几章：从上一章往回找，找到就停。
+function lastSeenChapters(project, names, chapter) {
+  const dir = path.join(project, '追踪', '逐章记录');
+  const seen = new Map();
+  if (!names.length || !isDir(dir)) return seen;
+  const byChapter = new Map();
+  for (const name of fs.readdirSync(dir)) {
+    const found = /^第0*(\d+)章\.md$/.exec(name);
+    if (found) byChapter.set(Number(found[1]), name);
+  }
+  const floor = Math.max(1, chapter - LOOKBACK_SCAN_RECORDS);
+  for (let ch = chapter - 1; ch >= floor && seen.size < names.length; ch -= 1) {
+    if (!byChapter.has(ch)) continue;
+    const text = readText(path.join(dir, byChapter.get(ch))) || '';
+    for (const name of names) {
+      if (!seen.has(name) && text.includes(name)) seen.set(name, ch);
+    }
+  }
+  return seen;
+}
+
+// 回看清单：账本只记发生了什么，不记原话和画面。这章要收的伏笔、落在高潮上的铺垫、隔了很久再出场的人，
+// 各列出该回看哪一章；写手要呼应原话或画面时定点去读那一章，不通读前文。
+function lookbackList(project, chapter, outlineText, volumes) {
+  const stateFile = path.join(project, '追踪', '_tracking-state.json');
+  let state = null;
+  try {
+    state = JSON.parse(readText(stateFile) || 'null');
+  } catch (_err) {
+    state = null;
+  }
+  const foreshadow = (state && state.foreshadow) || {};
+  const lines = [];
+  const clip = (text) => truncateChars(text, LOOKBACK_HOOK_CHARS);
+  const climax = climaxRowsFor(volumes, chapter);
+
+  const ids = new Set(outlineText.match(/F\d{3,}/g) || []);
+  for (const row of climax) (row.pays.match(/F\d{3,}/g) || []).forEach((id) => ids.add(id));
+  for (const row of Object.values(foreshadow)) {
+    if (row && row.status === '已埋' && row.planned_resolution_chapter === chapter) ids.add(row.id);
+  }
+  for (const id of [...ids].sort()) {
+    const row = foreshadow[id];
+    if (!row) continue;
+    const moved = row.updated_chapter && row.updated_chapter !== row.planted_chapter ? `，上次推进在第${row.updated_chapter}章` : '';
+    const due = row.status === '已埋' && row.planned_resolution_chapter === chapter ? '（计划本章回收）' : '';
+    lines.push(`伏笔 ${id}「${clip(row.hook || row.summary || '')}」：埋在第${row.planted_chapter}章${moved}${due}`);
+  }
+
+  for (const row of climax) {
+    const chapters = [...new Set(chapterSpans(row.setup).flatMap(([low, high]) => (low === high ? [low] : [low, high])))]
+      .filter((ch) => ch < chapter)
+      .sort((a, b) => a - b);
+    if (chapters.length) lines.push(`高潮铺垫：第${chapters.join('、')}章（${clip(row.setup)}）`);
+  }
+
+  const names = Object.keys((state && state.characters) || {}).filter((name) => name.length >= 2 && outlineText.includes(name));
+  const seen = lastSeenChapters(project, names, chapter);
+  for (const name of names) {
+    const last = seen.get(name);
+    if (last && chapter - last >= LOOKBACK_ABSENT_CHAPTERS) {
+      lines.push(`${name}：上次出现在第${last}章，已隔 ${chapter - last} 章，先看那一章找回他的口气与处境`);
+    }
+  }
+  return lines.slice(0, LOOKBACK_MAX_LINES);
+}
+
 function previousChapterTail(project, chapter) {
   const prev = findChapterFile(path.join(project, '正文'), chapter - 1, '');
   const text = prev ? readText(prev) : null;
@@ -1655,6 +1760,16 @@ function build(project, chapter, report, options = {}) {
     report.push(`主对标避坑：已从「${benchGuardrailsName}」注入不建议模仿与写法要点`);
   }
 
+  const lookback = lookbackList(project, chapter, outlineText, volumes);
+  if (lookback.length) {
+    parts.push(
+      '——— 回看清单（要呼应原话或画面时才去读对应那一章，不通读前文）———\n' + lookback.map((line) => `- ${line}`).join('\n')
+    );
+    report.push(`回看清单：${lookback.length} 条（本章涉及的伏笔埋设章、高潮铺垫章、久未出场的人）`);
+  } else {
+    report.push('回看清单：无（本章细纲没点到伏笔编号、不在高潮场景上、没有久未出场的人）');
+  }
+
   const timelineAnchorRaw = recentTimelineAnchors(project);
   let timelineAnchor = null;
   if (timelineAnchorRaw && timelineAnchorRaw.error) {
@@ -1707,6 +1822,27 @@ function build(project, chapter, report, options = {}) {
     parts.push(
       `——— 兼容旧版题材正文提示卡（可选补充）———\n本书已有 ${legacyCardPath}，可按需作补充校准；与本章流派包冲突时以作者本轮要求和本书 设定/文风.md 为准。`
     );
+  }
+  const worldLogicPath = path.join(project, '设定', '世界观', '世界常理.md');
+  if (substantive(readText(worldLogicPath))) {
+    parts.push(
+      '——— 世界常理（动笔前必读）———\n' +
+        '本书有 设定/世界观/世界常理.md：先读「日常对照表」「允许例外的场合」「全书底线」。设定没写到的日常细节按表里「本世界怎么做」补，' +
+        '「不该出现的写法」只在例外场合用；出场角色先看角色卡「禀赋与禁区」，天生会的事不写成吃力，不可能发生在他身上的事不写。'
+    );
+    report.push('世界常理：本书有 设定/世界观/世界常理.md，已要求写手先读');
+  } else {
+    report.push('世界常理：本书没有 设定/世界观/世界常理.md——非现实题材建议按 craft-worldlogic.md 补建');
+  }
+  // 诗文典故库是作者选做的：有才递给写手，没有不提醒。
+  const literaryPath = path.join(project, '设定', '世界观', '诗文典故库.md');
+  if (substantive(readText(literaryPath))) {
+    parts.push(
+      '——— 诗文典故（跟着人物用）———\n' +
+        '本书有 设定/世界观/诗文典故库.md：先读「取材范围」「放在哪」。备用条目按「适合谁」「适合的场合」取，已登记章号的不重复用（当伏笔回扣的除外）。' +
+        '可以按出场角色卡「说话的底色」现场自拟诗文，体式照取材范围；自拟的在本章新增申报表报一行（类型写诗文，写明谁说的、落在哪）。旁白不替人物掉书袋。'
+    );
+    report.push('诗文典故：本书有 设定/世界观/诗文典故库.md，已要求写手先读');
   }
   parts.push(
     `——— 必读设定 ———\n${SLOT_MARK} 直接写出本章用到的设定原句（细纲显式引用 + 隐含术语/程序/数字锚）；无写「无」。`

@@ -61,5 +61,5 @@ Prompt：
 ## 4. character-designer / consistency-checker / story-explorer（按需）
 
 - **character-designer**（仅作者明确要求深化单人设时）：`项目目录：{书目录}\n任务类型：角色设定\n对象与要求：{角色与要求}`，确认后写进 `设定/角色/`。
-- **consistency-checker**（申报非 `0` 或日更批末一次）：`项目目录：{书目录}\n检查范围：{章节}\n检查类型：事实冲突+伏笔断线+角色属性不一致\n本章新增申报：{申报表或 0}\n状态：last_committed_chapter={N}，state_revision={R}`。只读相关设定与追踪条目，按 S1–S4 报出并给登记/修复/先问作者建议。
+- **consistency-checker**（申报非 `0` 或日更批末一次）：`项目目录：{书目录}\n检查范围：{章节}\n检查类型：事实冲突+伏笔断线+角色属性不一致+世界常理与禀赋\n本章新增申报：{申报表或 0}\n状态：last_committed_chapter={N}，state_revision={R}`。只读相关设定与追踪条目，按 S1–S4 报出并给登记/修复/先问作者建议。
 - **story-explorer**（召回降档不成立时）：查询 `benchmark_style_load`，传项目目录、章号、目标基调与爽点类型，返回 `style_profile_path`、情绪模块、节奏、匹配章、**原文语感锚点片段**与 `gaps`。

@@ -62,6 +62,11 @@ const FORESHADOW_KEY_ALIASES = {
   planted: 'planted_chapter',
   description: 'summary',
   content: 'summary',
+  premise: 'hook',
+  question: 'hook',
+  payoff: 'payoff_plan',
+  planned_volume: 'planned_resolution_volume',
+  payoff_volume: 'planned_resolution_volume',
 };
 const TIMELINE_KEY_ALIASES = {
   time: 'story_time',
@@ -71,7 +76,14 @@ const TIMELINE_KEY_ALIASES = {
 const INVALID_FILE_CHARS = /[<>:"/\\|?*\x00-\x1f]/;
 const FORESHADOW_ID = /^F\d{3,}$/;
 const SNAPSHOT_TEXT_FIELDS = ['identity', 'location', 'goal', 'state'];
-const SNAPSHOT_LIST_FIELDS = ['abilities_resources', 'relationships', 'knowledge', 'open_threads'];
+const SNAPSHOT_LIST_FIELDS = ['abilities_resources', 'relationships', 'knowledge', 'open_threads', 'body', 'carried'];
+// 身体与伤势、随身物：写手不回翻正文，左右手、伤在哪、身上带着几件什么最容易前后不一，单列两栏每章都读得到。
+const SNAPSHOT_LIST_HINTS = {
+  body: ['伤在哪只手哪条腿、残缺与印记，一条一处；好了就删掉这一条'],
+  carried: ['随身物件与数量，一条一样；用掉、送出、损毁就改数或删'],
+};
+const CONTEXT_CARD_ITEMS = 2;
+const CONTEXT_CARD_ITEM_CHARS = 24;
 const EVENT_ID = /^E\d{3,}$/;
 const WINDOWS_RESERVED_NAMES = new Set([
   'CON', 'PRN', 'AUX', 'NUL',
@@ -96,6 +108,7 @@ const DRAFT_LIMITS = {
   'delta.result': 160,
   'character_changes[].change': 120,
   'foreshadow_changes[].summary': 120,
+  'foreshadow_changes[].hook / payoff_plan': 120,
   'timeline_events[].objective_fact / reader_knowledge': 160,
   'context.position.story_time / scene': 80,
   'character_snapshots.*.identity / location': 80,
@@ -550,7 +563,10 @@ function normalizeSnapshot(value, label) {
   }
   requireKnownKeys(
     snapshot,
-    new Set(['identity', 'location', 'goal', 'state', 'abilities_resources', 'relationships', 'knowledge', 'open_threads']),
+    new Set([
+      'identity', 'location', 'goal', 'state', 'abilities_resources', 'relationships', 'knowledge', 'open_threads',
+      'body', 'carried',
+    ]),
     label
   );
   return {
@@ -570,6 +586,8 @@ function normalizeSnapshot(value, label) {
     open_threads: cleanStringList(snapshot.open_threads ?? [], `${label}.open_threads`, {
       itemMaxBytes: SNAPSHOT_ITEM_MAX_BYTES,
     }),
+    body: cleanStringList(snapshot.body ?? [], `${label}.body`, { itemMaxBytes: SNAPSHOT_ITEM_MAX_BYTES }),
+    carried: cleanStringList(snapshot.carried ?? [], `${label}.carried`, { itemMaxBytes: SNAPSHOT_ITEM_MAX_BYTES }),
   };
 }
 
@@ -607,6 +625,9 @@ function renderSnapshot(name, snapshot, throughChapter, revision) {
     ...section('关键关系', snapshot.relationships),
     ...section('已知信息', snapshot.knowledge),
     ...section('未结事项', snapshot.open_threads),
+    // 两栏空着就不出小节：老书的快照文件不因此变样。
+    ...(snapshot.body.length ? section('身体与伤势', snapshot.body) : []),
+    ...(snapshot.carried.length ? section('随身物', snapshot.carried) : []),
   ];
   const payload = `${lines.join('\n').replace(/\s+$/, '')}\n`;
   const size = byteSize(payload);
@@ -634,7 +655,10 @@ function normalizeForeshadowChange(value, label, { allowDelete, throughChapter }
   const row = withAliases(asMapping(value, label), FORESHADOW_KEY_ALIASES);
   requireKnownKeys(
     row,
-    new Set(['action', 'id', 'summary', 'planted_chapter', 'planned_resolution_chapter', 'status', 'importance']),
+    new Set([
+      'action', 'id', 'summary', 'hook', 'payoff_plan', 'planted_chapter', 'planned_resolution_chapter',
+      'planned_resolution_volume', 'status', 'importance',
+    ]),
     label
   );
   const rawAction = row.action !== undefined ? row.action : 'upsert';
@@ -668,6 +692,16 @@ function normalizeForeshadowChange(value, label, { allowDelete, throughChapter }
     plannedChapter === null || plannedChapter >= plantedChapter,
     `${label}.planned_resolution_chapter cannot precede planted_chapter`
   );
+  // 回收落在后面哪一卷、章号还定不下来时填卷；章号一旦定了就以章号为准。
+  const volumeRaw = row.planned_resolution_volume;
+  const plannedVolume =
+    plannedChapter !== null || volumeRaw === undefined || volumeRaw === null || volumeRaw === ''
+      ? null
+      : asInt(volumeRaw, `${label}.planned_resolution_volume`, { minimum: 1 });
+  const optionalText = (raw, name) =>
+    raw === undefined || raw === null || String(raw).trim() === ''
+      ? null
+      : cleanText(raw, `${label}.${name}`, { maxBytes: 360 });
   const status = cleanText(row.status, `${label}.status`, { maxBytes: 24 });
   const importance = cleanText(row.importance, `${label}.importance`, { maxBytes: 12 });
   requireCondition(
@@ -682,11 +716,32 @@ function normalizeForeshadowChange(value, label, { allowDelete, throughChapter }
     action,
     id: identifier,
     summary: cleanText(row.summary, `${label}.summary`, { maxBytes: 360 }),
+    hook: optionalText(row.hook, 'hook'),
+    payoff_plan: optionalText(row.payoff_plan, 'payoff_plan'),
     planted_chapter: plantedChapter,
     planned_resolution_chapter: plannedChapter,
+    planned_resolution_volume: plannedVolume,
     status,
     importance,
   };
+}
+
+// 伏笔记两样：hook 是埋的是什么、读者在等什么，定下来就不跟着剧情改；summary 是最新进展，每次推进都换。
+// 新伏笔没单写 hook 就拿第一次的 summary 当 hook；之后的提交没带 hook、回收计划时沿用原来的，
+// 免得一次只写了进展的提交把谜面和计划冲掉。老书已有的伏笔没有 hook，等哪次提交补上。
+function inheritForeshadowPlan(record, previous) {
+  if (!record.hook) record.hook = previous ? previous.hook || null : record.summary;
+  if (!record.payoff_plan) record.payoff_plan = previous ? previous.payoff_plan || null : null;
+  if (record.planned_resolution_chapter === null && record.planned_resolution_volume === null && previous) {
+    record.planned_resolution_volume = previous.planned_resolution_volume || null;
+  }
+  return record;
+}
+
+function plannedLabel(row, fallback) {
+  if (row.planned_resolution_chapter) return `第${row.planned_resolution_chapter}章`;
+  if (row.planned_resolution_volume) return `第${row.planned_resolution_volume}卷`;
+  return fallback;
 }
 
 function normalizeForeshadowState(value, lastChapter) {
@@ -697,7 +752,10 @@ function normalizeForeshadowState(value, lastChapter) {
     const row = asMapping(rawRow, `tracking state.foreshadow.${identifier}`);
     requireKnownKeys(
       row,
-      new Set(['id', 'summary', 'planted_chapter', 'planned_resolution_chapter', 'status', 'importance', 'updated_chapter']),
+      new Set([
+        'id', 'summary', 'hook', 'payoff_plan', 'planted_chapter', 'planned_resolution_chapter',
+        'planned_resolution_volume', 'status', 'importance', 'updated_chapter',
+      ]),
       `tracking state.foreshadow.${identifier}`
     );
     requireCondition(row.id === identifier, `tracking state.foreshadow.${identifier}.id does not match its key`);
@@ -722,17 +780,19 @@ function renderForeshadow(rows, revision) {
   const lines = [
     '# 伏笔当前状态',
     '',
-    `> 状态修订：${revision}。每个 ID 只保留一行当前状态；历史变化见 \`逐章记录/\`。`,
+    `> 状态修订：${revision}。每个 ID 只保留一行当前状态；历史变化见 \`逐章记录/\`。` +
+      '「埋的是什么」定下来不跟着剧情改，「最新进展」每次推进都换。',
     '',
-    '| ID | 内容 | 埋设章 | 计划回收章 | 状态 | 重要度 | 最近变更章 |',
-    '|---|---|---:|---:|---|---|---:|',
+    '| ID | 埋的是什么 | 最新进展 | 埋设章 | 计划回收 | 打算怎么收 | 状态 | 重要度 | 最近变更章 |',
+    '|---|---|---|---:|---:|---|---|---|---:|',
   ];
   for (const identifier of Object.keys(rows).sort()) {
     const row = rows[identifier];
-    const planned = row.planned_resolution_chapter ? `第${row.planned_resolution_chapter}章` : '—';
+    const hook = row.hook || '（旧记录没留，照卷纲伏笔表补）';
+    const progress = row.hook && row.hook === row.summary ? '—' : row.summary;
     lines.push(
-      `| ${identifier} | ${row.summary} | 第${row.planted_chapter}章 | ${planned} | ` +
-        `${row.status} | ${row.importance} | 第${row.updated_chapter}章 |`
+      `| ${identifier} | ${hook} | ${progress} | 第${row.planted_chapter}章 | ${plannedLabel(row, '—')} | ` +
+        `${row.payoff_plan || '—'} | ${row.status} | ${row.importance} | 第${row.updated_chapter}章 |`
     );
   }
   const payload = `${lines.join('\n')}\n`;
@@ -823,45 +883,97 @@ function normalizeTimelineState(value, lastChapter) {
   return normalized;
 }
 
-function renderTimelineViews(events, revision) {
+const TIMELINE_RECENT_CHAPTERS = 50;
+const TIMELINE_ARCHIVE_BLOCK = 100;
+const TIMELINE_ARCHIVE_DIR = '时间线/归档';
+const TIMELINE_AUTHOR_HEAD = [
+  '| ID | 首次登记章 | 故事时间 | 客观事实 | 读者当前认知 | 揭示状态 | 实际揭示章 |',
+  '|---|---:|---|---|---|---|---:|',
+];
+const TIMELINE_READER_HEAD = ['| ID | 读者当前认知 | 认知截至章 |', '|---|---|---:|'];
+
+function timelineRows(event) {
+  const reveal = event.reveal_chapter ? `第${event.reveal_chapter}章` : '—';
+  const characters = (event.characters || []).join('、');
+  const objective = event.objective_fact + (characters ? `（涉及：${characters}）` : '');
+  return {
+    author:
+      `| ${event.id} | 第${event.first_recorded_chapter}章 | ${event.story_time} | ${objective} | ` +
+      `${event.reader_knowledge} | ${event.reveal_status} | ${reveal} |`,
+    reader: `| ${event.id} | ${event.reader_knowledge} | 第${event.updated_chapter}章 |`,
+  };
+}
+
+// 时间线每章都在累积，整份读会越来越读不动。当前两份视图只留：读者还完全不知道的（未揭示，一条都不归档），
+// 加上最近 ${TIMELINE_RECENT_CHAPTERS} 章动过的；其余旧事按首次登记章每 ${TIMELINE_ARCHIVE_BLOCK} 章一份放进归档，
+// 归档里还没完全揭开的排在前面，当前视图开头列出它们的编号，免得被忘掉。归档是冷文件，按 ID 或关键词搜，不整份读。
+function renderTimelineViews(events, revision, lastChapter = 0) {
   const authorLines = [
     '# 作者真相时间线',
     '',
     `> 状态修订：${revision}。客观事实与读者认知的权威对照；未来揭示计划仍留在大纲。`,
     '',
-    '| ID | 首次登记章 | 故事时间 | 客观事实 | 读者当前认知 | 揭示状态 | 实际揭示章 |',
-    '|---|---:|---|---|---|---|---:|',
   ];
   const readerLines = [
     '# 读者已知时间线',
     '',
     `> 状态修订：${revision}。只呈现读者截至当前章节已经知道或相信的内容，不泄露作者侧客观真相。`,
     '',
-    '| ID | 读者当前认知 | 认知截至章 |',
-    '|---|---|---:|',
   ];
+  const current = [];
+  const blocks = new Map();
   for (const identifier of Object.keys(events).sort()) {
-    const event = events[identifier];
-    const reveal = event.reveal_chapter ? `第${event.reveal_chapter}章` : '—';
-    const characters = (event.characters || []).join('、');
-    const objective = event.objective_fact + (characters ? `（涉及：${characters}）` : '');
-    authorLines.push(
-      `| ${identifier} | 第${event.first_recorded_chapter}章 | ${event.story_time} | ${objective} | ` +
-        `${event.reader_knowledge} | ${event.reveal_status} | ${reveal} |`
-    );
-    readerLines.push(`| ${identifier} | ${event.reader_knowledge} | 第${event.updated_chapter}章 |`);
+    const event = { ...events[identifier], id: identifier };
+    const recent = event.updated_chapter > lastChapter - TIMELINE_RECENT_CHAPTERS;
+    if (event.reveal_status === '未揭示' || recent) {
+      current.push(event);
+      continue;
+    }
+    const start = Math.floor((event.first_recorded_chapter - 1) / TIMELINE_ARCHIVE_BLOCK) * TIMELINE_ARCHIVE_BLOCK + 1;
+    if (!blocks.has(start)) blocks.set(start, []);
+    blocks.get(start).push(event);
   }
-  const author = `${authorLines.join('\n')}\n`;
-  const reader = `${readerLines.join('\n')}\n`;
-  requireCondition(
-    byteSize(author) <= VIEW_HARD_CAP_BYTES,
-    `author timeline view (${byteSize(author)} bytes) exceeds hard cap of ${VIEW_HARD_CAP_BYTES} bytes`
-  );
-  requireCondition(
-    byteSize(reader) <= VIEW_HARD_CAP_BYTES,
-    `reader timeline view (${byteSize(reader)} bytes) exceeds hard cap of ${VIEW_HARD_CAP_BYTES} bytes`
-  );
-  return { author, reader };
+
+  const archives = {};
+  const pending = [];
+  for (const start of [...blocks.keys()].sort((a, b) => a - b)) {
+    const end = start + TIMELINE_ARCHIVE_BLOCK - 1;
+    const width = Math.max(3, String(end).length);
+    const span = `第${String(start).padStart(width, '0')}-${String(end).padStart(width, '0')}章`;
+    const rows = blocks.get(start);
+    const open = rows.filter((event) => event.reveal_status !== '已揭示');
+    const closed = rows.filter((event) => event.reveal_status === '已揭示');
+    pending.push(...open.map((event) => event.id));
+    const author = [
+      `# 作者真相时间线 · 归档（首次登记在${span}）`,
+      '',
+      `> 状态修订：${revision}。${TIMELINE_RECENT_CHAPTERS} 章以上没动过的旧事；按 ID 或关键词搜，不整份读。`,
+    ];
+    const reader = [
+      `# 读者已知时间线 · 归档（首次登记在${span}）`,
+      '',
+      `> 状态修订：${revision}。${TIMELINE_RECENT_CHAPTERS} 章以上没动过的旧事；按 ID 或关键词搜，不整份读。`,
+    ];
+    for (const [title, group] of [['还没完全揭开的', open], ['已揭开的', closed]]) {
+      if (!group.length) continue;
+      author.push('', `## ${title}`, '', ...TIMELINE_AUTHOR_HEAD, ...group.map((event) => timelineRows(event).author));
+      reader.push('', `## ${title}`, '', ...TIMELINE_READER_HEAD, ...group.map((event) => timelineRows(event).reader));
+    }
+    archives[`${TIMELINE_ARCHIVE_DIR}/作者真相_${span}.md`] = `${author.join('\n')}\n`;
+    archives[`${TIMELINE_ARCHIVE_DIR}/读者已知_${span}.md`] = `${reader.join('\n')}\n`;
+  }
+
+  if (blocks.size) {
+    const note =
+      `> 这里只留读者还完全不知道的，和最近 ${TIMELINE_RECENT_CHAPTERS} 章动过的；更早的旧事在 \`${TIMELINE_ARCHIVE_DIR}/\`，` +
+      `按首次登记章每 ${TIMELINE_ARCHIVE_BLOCK} 章一份，按 ID 或关键词搜。` +
+      (pending.length ? `归档里还有 ${pending.length} 条没完全揭开：${pending.join('、')}。` : '');
+    authorLines.push(note, '');
+    readerLines.push(note, '');
+  }
+  authorLines.push(...TIMELINE_AUTHOR_HEAD, ...current.map((event) => timelineRows(event).author));
+  readerLines.push(...TIMELINE_READER_HEAD, ...current.map((event) => timelineRows(event).reader));
+  return { author: `${authorLines.join('\n')}\n`, reader: `${readerLines.join('\n')}\n`, archives };
 }
 
 function validateContextInput(value, { includeInitialFields }) {
@@ -916,20 +1028,72 @@ function validateContextInput(value, { includeInitialFields }) {
   return normalized;
 }
 
-function activeForeshadowLines(rows) {
+const ACTIVE_FORESHADOW_MAX = 8;
+const ACTIVE_DUE_WITHIN = 10;
+const ACTIVE_FRESH_WITHIN = 5;
+const ACTIVE_STALE_AFTER = 30;
+const ACTIVE_PROGRESS_CHARS = 30;
+
+// 续写状态卡只放得下几条伏笔，按写下一章最用得上的挑：快到计划回收章的、刚埋下的、很久没提起的各占几条，
+// 剩下的位子按重要度补。久未提起的随章号轮换，不让同两条一直占着位子，也不让新埋的永远排不进来。
+function activeForeshadowLines(rows, lastChapter = 0) {
   const importance = Object.fromEntries(FORESHADOW_IMPORTANCE.map((v, i) => [v, i]));
-  const candidates = Object.values(rows).filter((row) => row.status === '已埋');
-  candidates.sort((a, b) => {
-    const imp = importance[a.importance] - importance[b.importance];
-    if (imp !== 0) return imp;
-    const pa = a.planned_resolution_chapter || 1e12;
-    const pb = b.planned_resolution_chapter || 1e12;
-    if (pa !== pb) return pa - pb;
-    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-  });
-  return candidates.slice(0, 8).map((row) => {
-    const planned = row.planned_resolution_chapter ? `第${row.planned_resolution_chapter}章` : '回收章未定';
-    return `${row.id}｜${row.summary}｜埋第${row.planted_chapter}章｜${planned}｜${row.importance}`;
+  const open = Object.values(rows).filter((row) => row.status === '已埋');
+  const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const picked = [];
+  const tags = new Map();
+  const take = (row, tag) => {
+    if (picked.length >= ACTIVE_FORESHADOW_MAX || tags.has(row.id)) return;
+    picked.push(row);
+    tags.set(row.id, tag);
+  };
+
+  const due = open
+    .filter((row) => row.planned_resolution_chapter && row.planned_resolution_chapter <= lastChapter + ACTIVE_DUE_WITHIN)
+    .sort((a, b) => a.planned_resolution_chapter - b.planned_resolution_chapter || byId(a, b));
+  for (const row of due.slice(0, 3)) {
+    take(row, row.planned_resolution_chapter <= lastChapter ? '已过计划回收章' : '快到回收');
+  }
+
+  const fresh = open
+    .filter((row) => row.planted_chapter > lastChapter - ACTIVE_FRESH_WITHIN)
+    .sort((a, b) => b.planted_chapter - a.planted_chapter || byId(a, b));
+  for (const row of fresh.slice(0, 2)) take(row, '刚埋');
+
+  const stale = open
+    .filter((row) => !tags.has(row.id) && lastChapter - row.updated_chapter >= ACTIVE_STALE_AFTER)
+    .sort((a, b) => a.updated_chapter - b.updated_chapter || byId(a, b));
+  for (let k = 0; k < Math.min(2, stale.length); k += 1) {
+    const row = stale[(lastChapter + k) % stale.length];
+    take(row, `久未提起（${lastChapter - row.updated_chapter}章）`);
+  }
+
+  const rest = open
+    .filter((row) => !tags.has(row.id))
+    .sort((a, b) => {
+      const imp = importance[a.importance] - importance[b.importance];
+      if (imp !== 0) return imp;
+      const pa = a.planned_resolution_chapter || 1e12;
+      const pb = b.planned_resolution_chapter || 1e12;
+      if (pa !== pb) return pa - pb;
+      return byId(a, b);
+    });
+  for (const row of rest) take(row, '');
+
+  return picked.map((row) => {
+    const parts = [
+      row.id,
+      row.hook || row.summary,
+      `埋第${row.planted_chapter}章`,
+      plannedLabel(row, '回收章未定'),
+      row.importance,
+    ];
+    if (tags.get(row.id)) parts.push(tags.get(row.id));
+    if (row.hook && row.hook !== row.summary) {
+      const chars = Array.from(row.summary);
+      parts.push(`最新：${chars.length > ACTIVE_PROGRESS_CHARS ? `${chars.slice(0, ACTIVE_PROGRESS_CHARS).join('')}…` : row.summary}`);
+    }
+    return parts.join('｜');
   });
 }
 
@@ -937,10 +1101,21 @@ function renderContext(state) {
   const context = state.context;
   const position = context.position;
   const currentChapter = state.last_committed_chapter === 0 ? '尚未开篇' : `第${state.last_committed_chapter}章`;
-  const characterLines = context.active_character_names.map(
-    (name) =>
-      `${name}｜${state.characters[name].identity}｜${state.characters[name].state}｜目标：${state.characters[name].goal}`
-  );
+  const brief = (items) =>
+    items
+      .slice(0, CONTEXT_CARD_ITEMS)
+      .map((item) => {
+        const chars = Array.from(item);
+        return chars.length > CONTEXT_CARD_ITEM_CHARS ? `${chars.slice(0, CONTEXT_CARD_ITEM_CHARS).join('')}…` : item;
+      })
+      .join('；') + (items.length > CONTEXT_CARD_ITEMS ? `等 ${items.length} 条` : '');
+  const characterLines = context.active_character_names.map((name) => {
+    const snapshot = state.characters[name];
+    let line = `${name}｜${snapshot.identity}｜${snapshot.state}｜目标：${snapshot.goal}`;
+    if (snapshot.body.length) line += `｜身：${brief(snapshot.body)}`;
+    if (snapshot.carried.length) line += `｜带：${brief(snapshot.carried)}`;
+    return line;
+  });
   const sections = [
     [
       '## 当前位置',
@@ -953,7 +1128,7 @@ function renderContext(state) {
     ],
     ['## 长期约束', context.long_term_constraints],
     ['## 核心角色状态', characterLines],
-    ['## 活跃伏笔', activeForeshadowLines(state.foreshadow)],
+    ['## 活跃伏笔', activeForeshadowLines(state.foreshadow, state.last_committed_chapter)],
     ['## 近三章速记', context.recent_chapters.map((item) => `第${item.chapter}章｜${item.summary}`)],
     ['## 下一章承诺', context.next_chapter_commitments],
     ['## 连贯性风险', context.continuity_risks],
@@ -1089,8 +1264,7 @@ function renderDelta(chapter, title, delta, coreNames) {
       if (item.action === 'delete') {
         lines.push(`- ${item.id}｜删除当前登记`);
       } else {
-        const planned = item.planned_resolution_chapter ? `第${item.planned_resolution_chapter}章` : '未定';
-        lines.push(`- ${item.id}｜${item.status}｜${item.summary}｜回收${planned}`);
+        lines.push(`- ${item.id}｜${item.status}｜${item.summary}｜回收${plannedLabel(item, '未定')}`);
       }
     }
   } else {
@@ -1391,6 +1565,7 @@ function _normalizeInitialDocument(document) {
     });
     requireCondition(!Object.prototype.hasOwnProperty.call(foreshadow, row.id), `duplicate foreshadow ID ${row.id}`);
     delete row.action;
+    inheritForeshadowPlan(row, null);
     row.updated_chapter = Math.max(1, lastChapter);
     foreshadow[row.id] = row;
   }
@@ -1634,7 +1809,8 @@ function mergeTransaction(state, transaction) {
     if (change.action === 'delete') {
       delete nextState.foreshadow[change.id];
     } else {
-      nextState.foreshadow[change.id] = checkpointRecord(change, chapter, nextState.foreshadow[change.id] || null);
+      const previous = nextState.foreshadow[change.id] || null;
+      nextState.foreshadow[change.id] = inheritForeshadowPlan(checkpointRecord(change, chapter, previous), previous);
     }
   }
   for (const change of transaction.delta.timeline_events) {
@@ -1671,9 +1847,10 @@ function renderViews(state) {
     '上下文.md': renderContext(state),
     '伏笔.md': renderForeshadow(state.foreshadow, revision),
   };
-  const { author, reader } = renderTimelineViews(state.timeline, revision);
+  const { author, reader, archives } = renderTimelineViews(state.timeline, revision, state.last_committed_chapter);
   views['时间线/作者真相.md'] = author;
   views['时间线/读者已知.md'] = reader;
+  Object.assign(views, archives);
   for (const [name, snapshot] of Object.entries(state.characters)) {
     views[`角色状态/${name}.md`] = renderSnapshot(name, snapshot, state.last_committed_chapter, revision);
   }
@@ -1690,6 +1867,20 @@ function writeViews(tracking, views) {
       .filter((rel) => rel.startsWith('角色状态/'))
       .map((rel) => path.basename(rel))
   );
+  // 时间线归档随状态重排：不再有内容的归档文件删掉，免得留着过期的旧事。
+  const expectedArchives = new Set(
+    Object.keys(views)
+      .filter((rel) => rel.startsWith(`${TIMELINE_ARCHIVE_DIR}/`))
+      .map((rel) => path.basename(rel))
+  );
+  const archiveDir = path.join(tracking, ...TIMELINE_ARCHIVE_DIR.split('/'));
+  if (isDir(archiveDir)) {
+    for (const name of fs.readdirSync(archiveDir)) {
+      if (name.endsWith('.md') && !expectedArchives.has(name)) {
+        fs.unlinkSync(path.join(archiveDir, name));
+      }
+    }
+  }
   const charDir = path.join(tracking, '角色状态');
   fs.mkdirSync(charDir, { recursive: true });
   for (const name of fs.readdirSync(charDir)) {
@@ -2177,15 +2368,18 @@ function recordPrefill(state, record) {
 function entryShapes(chapter) {
   const snapshotShape = {};
   for (const k of SNAPSHOT_TEXT_FIELDS) snapshotShape[k] = '一句话';
-  for (const k of SNAPSHOT_LIST_FIELDS) snapshotShape[k] = ['一条一句'];
+  for (const k of SNAPSHOT_LIST_FIELDS) snapshotShape[k] = SNAPSHOT_LIST_HINTS[k] || ['一条一句'];
   return {
     'delta.character_changes[]': { name: '角色名', change: '一句话：本章起了什么变化' },
     'delta.foreshadow_changes[]': {
       action: 'upsert（撤掉整条写 delete，只带 id）',
       id: 'F007',
-      summary: '伏笔一句话',
+      summary: '最新进展一句话（新伏笔第一次写埋了什么）',
+      hook: '埋的是什么、读者在等什么；定下来就不改，已有的伏笔不用再写',
+      payoff_plan: '打算怎么收、落在哪个高潮；没想好写 null',
       planted_chapter: chapter,
       planned_resolution_chapter: '计划回收章的整数，未定写 null',
+      planned_resolution_volume: '章号定不下来、只知道在第几卷收时写卷号整数，否则 null',
       status: FORESHADOW_STATUSES.join('|'),
       importance: FORESHADOW_IMPORTANCE.join('|'),
     },
@@ -2678,6 +2872,9 @@ if (require.main === module) {
 }
 
 module.exports = {
+  activeForeshadowLines,
+  renderTimelineViews,
+  renderForeshadow,
   FORESHADOW_STATUSES,
   FORESHADOW_IMPORTANCE,
   REVEAL_STATUSES,

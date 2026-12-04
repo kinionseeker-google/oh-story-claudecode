@@ -33,6 +33,8 @@ const TEMPLATE_TARGETS = {
   关系: '设定/关系.md',
   主角卡: '设定/角色/{名}.md（主角）',
   配角卡: '设定/角色/{名}.md（配角）',
+  势力卡: '设定/势力/{名}.md',
+  诗文典故库: '设定/世界观/诗文典故库.md（要立文气的书才建）',
   大纲: '大纲/大纲.md',
   卷纲: '大纲/卷纲_第X卷.md',
   细纲: '大纲/细纲_第XXX章.md',
@@ -321,8 +323,11 @@ function build(task, volume, chapters, project = null, rulesOnly = false) {
       ['flow-opening-plan.md（核心设定方法）', section(opening, '核心设定方法')],
       [
         'flow-opening-plan.md（设定与角色模板）',
-        templates('flow-opening-plan.md', '题材定位', '全书梗概', '关系', '主角卡', '配角卡'),
+        templates('flow-opening-plan.md', '题材定位', '全书梗概', '关系', '主角卡', '配角卡', '势力卡', '诗文典故库'),
       ],
+      ['craft-spectacle.md（设定怎么立）', section(readReference('craft-spectacle.md'), '设定怎么立')],
+      ['craft-worldlogic.md（设定怎么立）', section(readReference('craft-worldlogic.md'), '设定怎么立')],
+      ['craft-depth.md（设定怎么立）', section(readReference('craft-depth.md'), '设定怎么立')],
     ];
   } else if (task === 'volume') {
     const label = volume ? `第${volume}卷` : '本卷';
@@ -336,6 +341,12 @@ function build(task, volume, chapters, project = null, rulesOnly = false) {
     parts = [
       ['flow-opening-plan.md（排纲方法）', section(opening, '排纲方法（卷纲）')],
       ['flow-opening-plan.md（大纲与卷纲模板）', templates('flow-opening-plan.md', '大纲', '卷纲')],
+      [
+        'craft-narrative.md（三层都不按部就班）',
+        section(readReference('craft-narrative.md'), '三层都不按部就班'),
+      ],
+      ['craft-depth.md（卷纲怎么排）', section(readReference('craft-depth.md'), '卷纲怎么排')],
+      ['craft-payoff.md（大纲与卷纲怎么排）', section(readReference('craft-payoff.md'), '大纲与卷纲怎么排')],
     ];
   } else {
     const [first, last] = chapters;
@@ -355,6 +366,10 @@ function build(task, volume, chapters, project = null, rulesOnly = false) {
       [methodLabel, methodBlock],
       ['flow-outline.md（细纲与排纲笔记模板）', section(outlineDoc, '细纲与排纲笔记白话模板')],
       ['flow-opening-plan.md（主角卡、配角卡模板）', templates('flow-opening-plan.md', '主角卡', '配角卡')],
+      ['craft-narrative.md（讲法与详略）', readReference('craft-narrative.md')],
+      ['craft-spectacle.md（细纲怎么标）', section(readReference('craft-spectacle.md'), '细纲怎么标')],
+      ['craft-worldlogic.md（细纲怎么核）', section(readReference('craft-worldlogic.md'), '细纲怎么核')],
+      ['craft-payoff.md（细纲怎么标）', section(readReference('craft-payoff.md'), '细纲怎么标')],
     ];
     if (!rulesOnly) {
       for (const [name, text] of unitClosures(project, first, last)) {

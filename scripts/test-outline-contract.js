@@ -23,6 +23,8 @@ const FIELDS = [
   ['本章结构公式', '接到邀约 + 上门 + 老兵开口 + 立下承诺'],
   ['章首钩子', '悬念前置 — 老人把铁盒推过来'],
   ['爽点', '无显性爽点，功能是把宏大叙事落到具体的人身上'],
+  ['这章的讲法', '中段切入，从老人把铁盒推过来那一刻开场'],
+  ['详略', '重场是老兵开口；上门路上一句带过'],
   ['本章标价', '铁盒＝老兵一辈子唯一没交出去的东西；尺子在点1立好（他连勋章都捐了）'],
   ['闭环状态', '获得+使用，见效与估值扣住，第22章开奖'],
   ['这章不能说破', '铁盒里装的是什么先不露'],
@@ -174,7 +176,7 @@ try {
 
   // ……但其余字段仍按契约允许 [待补充]，不能因此判失败或告警。
   const hollowOther = run(writeCase('hollow-other', outline({
-    fieldValues: { 有没有硬伤: '[待补充]', 松紧: '[待补充]', 属于哪段剧情: '[待补充]' },
+    fieldValues: { 有没有硬伤: '[待补充]', 本章标价: '[待补充]', 属于哪段剧情: '[待补充]' },
   })))
   assert.strictEqual(hollowOther.status, 0, hollowOther.stdout + hollowOther.stderr)
   assert.strictEqual(hollowOther.report.ok, true)
@@ -183,6 +185,14 @@ try {
   // SOFT: 非核心常规字段（章首钩子/爽点/核心事件/属于哪段剧情）缺失 → 软告警（exit 0），--strict → exit 1。
   const droppedHook = assertSoftOnly(writeCase('missing-hook', outline({ dropField: '章首钩子' })), 'outline.required-fields')
   assert.match(droppedHook.normal.report.soft_warnings[0].evidence, /章首钩子/)
+
+  // SOFT: 没写「这章的讲法」「详略」（或只有占位符）→ 软告警；本章已有正文的旧细纲不追着补。
+  const noNarrative = assertSoftOnly(writeCase('missing-narrative', outline({ dropField: '这章的讲法' })), 'outline.narrative-plan')
+  assert.match(noNarrative.normal.report.soft_warnings[0].evidence, /这章的讲法/)
+  assertSoftOnly(writeCase('hollow-detail', outline({ fieldValues: { 详略: '{重场是哪一场}' } })), 'outline.narrative-plan')
+  // 没写「松紧」同样只提醒：分几场、篇幅落在范围哪一头跟着它定。
+  const noPacing = assertSoftOnly(writeCase('missing-pacing', outline({ dropField: '松紧' })), 'outline.narrative-plan')
+  assert.match(noPacing.normal.report.soft_warnings[0].evidence, /松紧/)
   assertSoftOnly(writeCase('missing-payoff', outline({ dropField: '爽点' })), 'outline.required-fields')
 
   // SOFT: 五行（起因/发展/转折/高潮/结尾）缺一项 → 软告警，--strict → exit 1。
@@ -253,7 +263,8 @@ try {
   assert.strictEqual(legacyFourCol.report.ok, true)
 
   // 阅读体验字段可选：只写核心字段的细纲也严格过（#383 隔离实验只证明了目标情绪与主角目标的收益）。
-  const OPTIONAL = ['阶段位置', '松紧', '本章结构公式', '本章标价', '闭环状态', '可以放开写的地方', '有没有硬伤', '这章不能说破']
+  // 「松紧」现在和「这章的讲法」「详略」一起提醒，不在这张可省的清单里。
+  const OPTIONAL = ['阶段位置', '本章结构公式', '本章标价', '闭环状态', '可以放开写的地方', '有没有硬伤', '这章不能说破']
   const coreOnly = outline({ plotTable: [
     '| # | 情节点（谁做了什么） | 功能标签 | 执行边界（禁＋放） |',
     '|---|---|---|---|',

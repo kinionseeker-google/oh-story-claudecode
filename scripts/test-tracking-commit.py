@@ -350,6 +350,159 @@ class TrackingCommitTests(unittest.TestCase):
         self.assertEqual(len(self.read_state()["characters"]["江晨"]["relationships"]), 12)
         self.run_tool("check")
 
+    def test_foreshadow_hook_stays_while_progress_changes(self) -> None:
+        # 伏笔记两样：埋的是什么（hook）定下来不改，最新进展（summary）每章换；回收计划可以只写到卷。
+        self.init()
+        first = transaction(1, foreshadow=True)
+        first["delta"]["foreshadow_changes"][0].update(
+            planned_resolution_chapter=None,
+            planned_resolution_volume=4,
+            payoff_plan="第四卷金台当众翻出原版。",
+        )
+        self.run_tool("commit", first)
+        second = transaction(2, foreshadow=True)
+        second["delta"]["foreshadow_changes"][0].update(
+            planted_chapter=1,
+            planned_resolution_chapter=None,
+            summary="重拍版第二次送审又被打回。",
+        )
+        self.run_tool("commit", second)
+
+        row = self.read_state()["foreshadow"]["F027"]
+        self.assertEqual(row["hook"], "专业团队仍拍不出江晨原版的灵魂。")   # 第一次的一句话就是谜面
+        self.assertEqual(row["summary"], "重拍版第二次送审又被打回。")
+        self.assertEqual(row["planned_resolution_volume"], 4)                # 没重写就沿用
+        self.assertEqual(row["payoff_plan"], "第四卷金台当众翻出原版。")
+        view = (self.project / "追踪/伏笔.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "| F027 | 专业团队仍拍不出江晨原版的灵魂。 | 重拍版第二次送审又被打回。 | 第1章 | 第4卷 | 第四卷金台当众翻出原版。 |",
+            view,
+        )
+        context = (self.project / "追踪/上下文.md").read_text(encoding="utf-8")
+        self.assertIn("F027｜专业团队仍拍不出江晨原版的灵魂。｜埋第1章｜第4卷｜高", context)
+        self.assertIn("最新：重拍版第二次送审又被打回。", context)
+        self.run_tool("check")
+
+    def test_active_foreshadow_makes_room_for_fresh_due_and_long_untouched_rows(self) -> None:
+        # 全书伏笔都标「高」时，旧排法永远只显示编号最小的 8 条：新埋的、快到期的、久未提起的都排不进来。
+        rows = {
+            f"F{index:03d}": {
+                "id": f"F{index:03d}", "summary": f"第{index}条的最新进展。", "hook": f"第{index}条埋的是什么。",
+                "payoff_plan": None, "planted_chapter": index, "planned_resolution_chapter": None,
+                "planned_resolution_volume": None, "status": "已埋", "importance": "高", "updated_chapter": 95,
+            }
+            for index in range(1, 13)
+        }
+        rows["F012"].update(planted_chapter=98, updated_chapter=98)          # 刚埋
+        rows["F011"].update(planned_resolution_chapter=104)                   # 快到回收
+        rows["F010"].update(updated_chapter=20)                               # 久未提起
+        rows["F009"].pop("hook")                                              # 老书的旧记录没有谜面
+        script = (
+            "const m = require(process.argv[1]);"
+            "const rows = JSON.parse(process.argv[2]);"
+            "process.stdout.write(JSON.stringify({active: m.activeForeshadowLines(rows, 100), view: m.renderForeshadow(rows, 1)}));"
+        )
+        completed = subprocess.run(
+            [NODE, "-e", script, str(TOOL), json.dumps(rows, ensure_ascii=False)],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        result = json.loads(completed.stdout)
+        active = result["active"]
+        self.assertEqual(len(active), 8)
+        joined = "\n".join(active)
+        self.assertIn("F012｜第12条埋的是什么。｜埋第98章｜回收章未定｜高｜刚埋", joined)
+        self.assertIn("F011｜第11条埋的是什么。｜埋第11章｜第104章｜高｜快到回收", joined)
+        self.assertIn("F010｜第10条埋的是什么。｜埋第10章｜回收章未定｜高｜久未提起（80章）", joined)
+        self.assertIn("（旧记录没留，照卷纲伏笔表补）", result["view"])
+
+    def test_snapshot_keeps_body_and_carried_items_in_view_and_context(self) -> None:
+        # 伤在哪、身上带着什么单列两栏：进角色快照文件，也进续写状态卡那一行，写手每章都读得到。
+        self.init()
+        first = transaction(1, character=True)
+        first["character_snapshots"]["江晨"].update(
+            body=["左前臂旧烧伤，握重物会抖", "右耳听力受损"],
+            carried=["老兵给的铁盒 1 只（未开）", "备用存储卡 3 张", "军宣通行证 1 张"],
+        )
+        self.run_tool("commit", first)
+        view = (self.project / "追踪/角色状态/江晨.md").read_text(encoding="utf-8")
+        self.assertIn("## 身体与伤势\n- 左前臂旧烧伤，握重物会抖", view)
+        self.assertIn("## 随身物\n- 老兵给的铁盒 1 只（未开）", view)
+        context = (self.project / "追踪/上下文.md").read_text(encoding="utf-8")
+        self.assertIn("｜身：左前臂旧烧伤，握重物会抖；右耳听力受损", context)
+        self.assertIn("｜带：老兵给的铁盒 1 只（未开）；备用存储卡 3 张等 3 条", context)
+        # 伤好了、东西用掉了就从列表里删：两栏都空时快照文件不出这两个小节。
+        second = transaction(2, character=True)
+        self.run_tool("commit", second)
+        self.assertNotIn("身体与伤势", (self.project / "追踪/角色状态/江晨.md").read_text(encoding="utf-8"))
+        self.run_tool("check")
+
+    def test_timeline_views_keep_recent_and_hidden_events_and_archive_the_rest(self) -> None:
+        # 时间线按了结与否归档：读者还完全不知道的一条都不归档，近 50 章动过的留在当前视图；
+        # 其余旧事按首次登记章每 100 章一份进归档，还没完全揭开的排在前面并在当前视图开头列出编号。
+        def event(first, updated, status):
+            return {
+                "first_recorded_chapter": first, "updated_chapter": updated, "story_time": f"第{first}日",
+                "objective_fact": f"第{first}章发生的事。", "reader_knowledge": "读者知道一半。",
+                "reveal_status": status, "reveal_chapter": first if status == "已揭示" else None, "characters": [],
+            }
+        events = {
+            "E001": event(5, 5, "已揭示"),       # 旧事、已揭开 → 归档
+            "E002": event(8, 8, "未揭示"),       # 读者还完全不知道 → 一直留在当前视图
+            "E003": event(120, 130, "部分揭示"),  # 旧事、没完全揭开 → 归档，但编号列在当前视图开头
+            "E004": event(280, 290, "已揭示"),   # 近 50 章动过 → 当前视图
+        }
+        script = (
+            "const m = require(process.argv[1]);"
+            "process.stdout.write(JSON.stringify(m.renderTimelineViews(JSON.parse(process.argv[2]), 7, 300)));"
+        )
+        completed = subprocess.run(
+            [NODE, "-e", script, str(TOOL), json.dumps(events, ensure_ascii=False)],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        views = json.loads(completed.stdout)
+        author = views["author"]
+        self.assertIn("| E002 |", author)
+        self.assertIn("| E004 |", author)
+        self.assertNotIn("| E001 |", author)
+        self.assertNotIn("| E003 |", author)
+        self.assertIn("归档里还有 1 条没完全揭开：E003", author)
+        self.assertEqual(sorted(views["archives"]), [
+            "时间线/归档/作者真相_第001-100章.md", "时间线/归档/作者真相_第101-200章.md",
+            "时间线/归档/读者已知_第001-100章.md", "时间线/归档/读者已知_第101-200章.md",
+        ])
+        self.assertIn("| E001 |", views["archives"]["时间线/归档/作者真相_第001-100章.md"])
+        self.assertIn("## 还没完全揭开的", views["archives"]["时间线/归档/作者真相_第101-200章.md"])
+        # 没有可归档的旧事时，当前视图和原先一样，不多出说明行。
+        small = subprocess.run(
+            [NODE, "-e", script.replace(", 7, 300)", ", 7, 10)"), str(TOOL),
+             json.dumps({"E001": event(5, 5, "已揭示")}, ensure_ascii=False)],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        self.assertEqual(json.loads(small.stdout)["archives"], {})
+        self.assertNotIn("归档", json.loads(small.stdout)["author"])
+
+    def test_long_serial_timeline_views_have_no_size_cap(self) -> None:
+        # 长连载的时间线每章累积：视图超过 64 KiB 仍须能落盘与校验（提交走同一渲染路径）。
+        document = initial_document(last_chapter=5)
+        document["timeline_events"] = [
+            {
+                "id": f"E{index:03d}",
+                "story_time": f"第{index}日",
+                "objective_fact": "军方培养江晨另有尚未公开的后续安排。" * 8,
+                "reader_knowledge": "读者只知道专业重拍版被否决，不知道后续培养安排。" * 4,
+                "reveal_status": "未揭示",
+                "reveal_chapter": None,
+                "characters": ["江晨"],
+            }
+            for index in range(1, 161)
+        ]
+        self.run_tool("init", document)
+        author = (self.project / "追踪/时间线/作者真相.md").read_bytes()
+        self.assertGreater(len(author), 65536)
+        self.run_tool("check")
+
     def test_snapshot_target_warns_and_hard_cap_rejects_before_any_write(self) -> None:
         self.init()
         over_old_cap = transaction(1, character=True)
@@ -624,7 +777,8 @@ class TrackingCommitTests(unittest.TestCase):
         document["delta"]["foreshadow_changes"][0]["payoff_note"] = "看片会后"
         completed = self.run_tool("commit", document, expect=2)
         self.assertIn("contains unsupported fields: payoff_note", completed.stderr)
-        self.assertIn("只收 action, id, importance, planned_resolution_chapter, planted_chapter, status, summary",
+        self.assertIn("只收 action, hook, id, importance, payoff_plan, planned_resolution_chapter, planned_resolution_volume, "
+                      "planted_chapter, status, summary",
                       completed.stderr)
         document = transaction(1, foreshadow=True)
         document["delta"]["foreshadow_changes"][0]["action"] = "merge"
@@ -644,8 +798,9 @@ class TrackingCommitTests(unittest.TestCase):
         foreshadow = shapes["delta.foreshadow_changes[]"]
         self.assertEqual(foreshadow["planted_chapter"], 1)
         self.assertEqual(foreshadow["status"], "已埋|已回收|已过期|放弃")
-        self.assertEqual(set(foreshadow), {"action", "id", "summary", "planted_chapter",
-                                           "planned_resolution_chapter", "status", "importance"})
+        self.assertEqual(set(foreshadow), {"action", "id", "summary", "hook", "payoff_plan", "planted_chapter",
+                                           "planned_resolution_chapter", "planned_resolution_volume",
+                                           "status", "importance"})
         self.assertEqual(shapes["delta.timeline_events[]"]["reveal_status"], "未揭示|部分揭示|已揭示")
         snapshot_shape = shapes["character_snapshots.{角色名}"]
         self.assertEqual(snapshot_shape["identity"], "一句话")
@@ -1247,7 +1402,8 @@ class TrackingCommitTests(unittest.TestCase):
         snapshot_files = guide62["snapshot_files"]
         self.assertEqual(set(snapshot_files), {"沈砚", "钟离", "顾长渊"})
         gu_from_disk = json.loads(Path(snapshot_files["顾长渊"]).read_text(encoding="utf-8"))
-        self.assertEqual(gu_from_disk, init_doc["character_snapshots"]["顾长渊"])
+        # 草稿里的快照带上「身体与伤势」「随身物」两栏（没填就是空列表），其余原样。
+        self.assertEqual(gu_from_disk, {**init_doc["character_snapshots"]["顾长渊"], "body": [], "carried": []})
 
         # 久别核心角色顾长渊本章变化但漏交快照时，报错明确指路 current_snapshots / snapshot_files 且不写盘。
         draft62 = json.loads(draft62_path.read_text(encoding="utf-8"))
@@ -1297,7 +1453,7 @@ class TrackingCommitTests(unittest.TestCase):
         rev61["expected_state_revision"] = self.read_state()["state_revision"]
         rev61["character_snapshots"]["沈砚"]["open_threads"] = grown_shen["open_threads"]
         self.run_tool("commit", rev61)
-        self.assertEqual(self.read_state()["characters"]["沈砚"], grown_shen)
+        self.assertEqual(self.read_state()["characters"]["沈砚"], {**grown_shen, "body": [], "carried": []})
 
         # 4. 退役钟离后再重新激活并写入 >10KB 快照，且长篇/导入/审查三份部署脚本 check 一致通过。
         retire63 = transaction(63)

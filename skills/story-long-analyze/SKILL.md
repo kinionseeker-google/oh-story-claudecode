@@ -28,8 +28,8 @@ metadata: {"openclaw":{"source":"https://github.com/zenstory-ai/oh-story-claudec
 | Phase 1–2、Stage 0–1 开头三章 | 本文件 + [stage1-golden-chapters.md](references/stage1-golden-chapters.md)；原文变化或错位加 [pipeline-ops.md](references/pipeline-ops.md#原文变化与章号对不上) | 黄金三章（含体检与原文切片）与快速预览落盘，标 `stage1` |
 | Stage 2 逐批提取 | [pipeline-ops.md](references/pipeline-ops.md)；子代理不可用自写加 [stage2-extraction.md](references/stage2-extraction.md) | 全部摘要落盘，标 `stage2` |
 | 补缺 / 增强（`repair_stages`/`enhance_existing` 或写作端补拆） | 本文件「Phase 2」两表 + 缺的对应 Stage 一行 | 只补缺失产物并标阶段 |
-| Stage 3 剧情与节奏 | [synthesis-inputs.md](references/synthesis-inputs.md) + [stage3-plot-rhythm.md](references/stage3-plot-rhythm.md) | `节奏.md` 与 `情绪模块.md` 落盘，标 `stage3` |
-| Stage 4 角色与设定 | [synthesis-inputs.md](references/synthesis-inputs.md) + [stage4-characters-settings.md](references/stage4-characters-settings.md) | 角色与设定落盘，标 `stage4` |
+| Stage 3 剧情与节奏 | [synthesis-inputs.md](references/synthesis-inputs.md) + [stage3-plot-rhythm.md](references/stage3-plot-rhythm.md) | `节奏.md`、`情绪模块.md` 与 `讲法.md` 落盘，标 `stage3` |
+| Stage 4 角色与设定 | [synthesis-inputs.md](references/synthesis-inputs.md) + [stage4-characters-settings.md](references/stage4-characters-settings.md) | 角色、设定与世界常理起步表落盘，标 `stage4` |
 | Stage 5 主报告 | [synthesis-inputs.md](references/synthesis-inputs.md) + [stage5-report.md](references/stage5-report.md) | 报告落盘，标 `stage5` |
 | Stage 6 文风 | [style-profile-generator.md](references/style-profile-generator.md) | `文风.md`（含直注切片）落盘，标 `stage6` |
 | 全部拆完 | [pipeline-ops.md](references/pipeline-ops.md#收尾检查) | 按 author-facing「全部拆完」汇报 |
@@ -64,12 +64,12 @@ node "{story-long-analyze skill 根}/scripts/inspect_existing_assets.js" --root 
 
 ### 固定交付接口
 
-`拆文报告.md`、`概要.md`、`快速预览.md`、`文风.md`、`章节/第1–3章_深度拆解.md`、`章节/第N章_摘要.md`、`剧情/README.md`、`剧情/故事线.md`、剧情单元、`剧情/节奏.md`、`剧情/情绪模块.md`、`剧情/散落情节.md`、`角色/`、`设定/`、`人物关系图/`、`chapter_index.csv`、`_progress.md`、`_analysis_cache/`、`_style-sample.txt`。
+`拆文报告.md`、`概要.md`、`快速预览.md`、`文风.md`、`章节/第1–3章_深度拆解.md`、`章节/第N章_摘要.md`、`剧情/README.md`、`剧情/故事线.md`、剧情单元、`剧情/节奏.md`、`剧情/情绪模块.md`、`剧情/散落情节.md`、`剧情/讲法.md`、`剧情/节奏统计.md`、`剧情/主角不在场时.md`、`剧情/取舍.md`、`角色/`、`设定/`、`人物关系图/`、`chapter_index.csv`、`_progress.md`、`_analysis_cache/`、`_style-sample.txt`。
 
 ## 各阶段要点与状态
 
 - **Stage 0 索引**：按 LF 计物理行、剔目录块并校验章号连续；错位报错读 [pipeline-ops.md](references/pipeline-ops.md#原文变化与章号对不上) 转告选项（默认推按旧章号继续）。
-- **Stage 1–6**：Stage 1 先跑 `manage_analysis_run.js prose-stats` 确定性出数再拆前三章并写 `_style-sample.txt`，未要求全跑则停问；Stage 2 默认每轮 3 批有限并行；Stage 3–5 用 `digest` 取料；Stage 6 用 `prose-stats` + 定点原文切片生成 `文风.md`。
+- **Stage 1–6**：Stage 1 先跑 `manage_analysis_run.js prose-stats` 确定性出数再拆前三章并写 `_style-sample.txt`，未要求全跑则停问；Stage 2 默认每轮 3 批有限并行；Stage 3–5 用 `digest` 取料；Stage 6 用 `prose-stats --chapters all` 量全书 + 定点原文切片生成 `文风.md`。
 - **选题回填**：Stage 5 后找 `选题决策.md`，只回填标「待拆文验证」且题材匹配项（见 stage5-report.md）。无「推荐选题」跳过；有推荐选题但缺「能爆的原因」按 author-facing「选题决策缺栏目」告知并跳过回填、不影响拆文完成；无文件不影响拆文。
 - **状态保护**：运行状态唯一落在 `_progress.md` 受管区，既有 `schema_version: 2` 原值保留；`最终状态` 由脚本写（Stage 3–6 全成写 `completed`，供 hooks 判断，不手改）。
 

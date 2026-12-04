@@ -54,9 +54,9 @@ const fail = [];
 const note = [];
 const strip = (text) => text.replace(/\s/g, "").length;
 
-// 取「文件#小节」：从标题行到下一个同级或更高级标题（跳过代码围栏里的行）。
+// 取「文件#小节」：从标题行到下一个同级或更高级标题（跳过代码围栏里的行；兼容 Windows 检出的 CRLF 行尾）。
 const sectionOf = (text, anchor) => {
-  const lines = text.split("\n");
+  const lines = text.split(/\r?\n/);
   let fence = false;
   let start = -1;
   let level = 0;

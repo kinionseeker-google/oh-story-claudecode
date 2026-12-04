@@ -1441,6 +1441,89 @@ def test_invalid_root_exits_nonzero() -> None:
             require(run(MANAGE, *args).returncode != 0, f"错误 root 必须非零退出：{args[0]}")
 
 
+def test_optional_craft_fields_flow_into_summaries_and_digest() -> None:
+    craft = MANAGE.parent / "craft_digest.js"
+    hook = "**章尾钩子**：代价将在下一章出现。"
+    extra_lines = (
+        "\n**讲法**：切入中段切入｜重场对峙｜略写无｜扣住无"
+        "\n**日常用词**：钱货交易：灵砂、灵石；照明取暖：灵灯"
+        "\n**出手记录**：人物甲｜截脉指（借来的）｜并指｜青光｜右臂发麻｜抓住破绽；人物乙｜暴喝｜无｜无｜无｜吓退来人"
+        "\n**场外行动**：人物乙｜连夜送信｜人物甲次日才知"
+        "\n**取舍**：人物甲｜在灵石与记名之间｜放弃全部酬劳｜为了替死者落名"
+        "\n**分场**：2场｜崖顶对峙；渡口收尾"
+    )
+
+    def commit(root: Path, extra: str) -> subprocess.CompletedProcess[str]:
+        write_source_and_index(root, 3)
+        batch = json.loads(run(MANAGE, "plan", "--root", root, "--intent", "continue").stdout)["batches"][0]
+        model = root / "_analysis_cache" / "输入.md"
+        model.parent.mkdir(parents=True, exist_ok=True)
+        model.write_text(compact_output(1, 3, tone="紧张", theme="悬念").replace(hook, hook + extra), encoding="utf-8")
+        return run(MANAGE, "commit", "--root", root, "--input", model, "--batch-id", batch["batch_id"],
+                   "--range-sha256", batch["range_sha256"], *[
+                       item for source in batch["source_files"] for item in ("--source-file", source)])
+
+    with tempfile.TemporaryDirectory(prefix="long-craft-") as temporary:
+        root = Path(temporary) / "书"
+        committed = commit(root, extra_lines)
+        require(committed.returncode == 0, committed.stdout + committed.stderr)
+        summary = (root / "章节" / "第2章_摘要.md").read_text(encoding="utf-8")
+        for name in ("讲法", "日常用词", "出手记录", "场外行动", "取舍"):
+            require(f"**{name}**：" in summary, f"可选字段 {name} 写了就要进摘要")
+        fields = run(MANAGE, "digest", "--root", root, "--part", "chapters", "--fields", "讲法,取舍").stdout
+        require("- 讲法：切入中段切入" in fields and "- 取舍：人物甲｜在灵石与记名之间" in fields, "digest 必须能取可选字段")
+
+        digest = run(craft, "--root", root, "--write", "--json")
+        require(digest.returncode == 0, digest.stdout + digest.stderr)
+        report = json.loads(digest.stdout)
+        top = report["narrative"]["distribution"][0]
+        require(top["opening"] == "中段切入" and top["count"] == 3, "讲法分布统计不对")
+        require(report["narrative"]["longest_run"]["length"] == 3, "最长连用区间不对")
+        require(report["daily"]["categories"]["钱货交易"][0] == {"term": "灵砂", "chapters": 3}, "日常用词按出现章数统计")
+        require(report["mundane"]["scanned"] and "铜钱" in report["mundane"]["absent"]["钱货交易"], "原文零命中的凡俗词进候选")
+        move = report["moves"]["people"][0]["moves"][0]
+        require(move["move"] == "截脉指" and move["uses"] == 3 and move["debut"] == 1 and move["opening"] == "并指",
+                "同一招去掉括注后归并，首次亮相按章号判")
+        require({"person": "人物甲", "move": "截脉指", "count": 0, "quoted": False} in report["naming"],
+                "招名回原文数次数：原文没有这个说法记 0 次")
+        require("招名在原文里站住了吗" in (root / "设定/世界观/出手与场面.md").read_text(encoding="utf-8"), "招牌路数表缺具名体检")
+        require(report["offscreen"]["actors"] == [{"actor": "人物乙", "count": 3}], "场外行动按人统计")
+        require(report["choices"]["people"] == [{"person": "人物甲", "count": 3}], "取舍按人统计")
+        world = (root / "设定" / "世界观" / "世界常理.md").read_text(encoding="utf-8")
+        require("| 钱货交易 | 灵砂、灵石 |" in world and "铜钱" in world, "世界常理起步表缺内容")
+        for relative in ("剧情/讲法.md", "剧情/节奏统计.md", "剧情/主角不在场时.md", "剧情/取舍.md", "设定/世界观/出手与场面.md"):
+            require((root / relative).exists(), f"{relative} 未写出")
+        # 节奏统计全从摘要里数：三章都是紧张基调，没有松章；每章两场。
+        rhythm = report["rhythm"]
+        require(rhythm["chapters"] == 3 and rhythm["relaxed_chapter_share_pct"] == 0, f"节奏统计不对：{rhythm}")
+        require(rhythm["longest_without_relaxed"]["length"] == 3, f"最长没松过的区间不对：{rhythm}")
+        require(rhythm["scenes"]["count"] == {"2": 3}, f"分场统计不对：{rhythm}")
+        require("每章几场" in (root / "剧情/节奏统计.md").read_text(encoding="utf-8"), "节奏统计缺分场一行")
+        require("截脉指（3 次）" in (root / "设定/世界观/出手与场面.md").read_text(encoding="utf-8"), "招牌路数表缺主表行")
+        # 手写文件不被覆盖。
+        (root / "剧情" / "讲法.md").write_text("# 作者自己写的", encoding="utf-8")
+        again = json.loads(run(craft, "--root", root, "--write", "--json").stdout)
+        require(any(not item["written"] for item in again["outputs"]), "不得覆盖手写文件")
+        require((root / "剧情" / "讲法.md").read_text(encoding="utf-8") == "# 作者自己写的", "手写文件被改动")
+
+    with tempfile.TemporaryDirectory(prefix="long-craft-old-") as temporary:
+        root = Path(temporary) / "书"
+        plain = commit(root, "")
+        require(plain.returncode == 0, plain.stdout + plain.stderr)
+        require("**讲法**" not in (root / "章节" / "第2章_摘要.md").read_text(encoding="utf-8"), "没写可选字段时摘要不多出空字段")
+
+    with tempfile.TemporaryDirectory(prefix="long-craft-bad-") as temporary:
+        rejected = commit(Path(temporary) / "书", "\n**讲法**：切入{中段切入/结果先行}｜重场{哪一场}")
+        require(rejected.returncode != 0 and "template_placeholder" in rejected.stdout, "留着模板占位符必须拒收")
+
+    # 旧格式（第三段是首次/再次）照样能读；凡俗词命中带上下文。
+    probe = subprocess.run([NODE, "-e", "const d=require(process.argv[1]);"
+                "const m=d.movesDigest([{chapter:5,moves:'甲｜破符指｜首次｜并指｜青光｜发麻｜抓破绽'}]).people[0].moves[0];"
+                "process.stdout.write(JSON.stringify([m.opening,m.debut]))", str(craft)],
+                           text=True, encoding="utf-8", capture_output=True, check=False)
+    require(json.loads(probe.stdout) == ["并指", 5], "旧格式出手记录读错: " + probe.stdout + probe.stderr)
+
+
 def main() -> int:
     test_index_contract()
     test_invalid_root_exits_nonzero()
@@ -1462,6 +1545,7 @@ def main() -> int:
     test_relation_chart_mermaid_edge_cases()
     test_digest_reads_observations_and_fields_without_whole_caches()
     test_digest_reads_zero_padded_chapter_summaries()
+    test_optional_craft_fields_flow_into_summaries_and_digest()
     test_extractor_write_guard()
     test_extractor_self_check_patterns_match_commit_format()
     test_plan_next_prints_only_upcoming_batches()
@@ -1471,6 +1555,7 @@ def main() -> int:
     test_subcommand_help_outputs_flags()
     test_mixed_headings_relation_col_and_onomatopoeia()
     test_locator_path_normalization_and_prose_stats_index_hint()
+    test_prose_stats_counts_speech_across_paragraphs_and_reports_spread()
     print("OK: single-state long-analyze runtime regressions passed")
     return 0
 
@@ -1563,6 +1648,53 @@ def test_mixed_headings_relation_col_and_onomatopoeia() -> None:
         require(ps2.returncode == 0, f"prose-stats 首句对话失败：{ps2.stdout}{ps2.stderr}")
         ps2_data = json.loads(ps2.stdout)
         require(ps2_data["aggregate"]["first_dialogue_pos"] == 1, f"首句对话字位应为 1-based 第 1 字：{ps2_data}")
+
+
+def test_prose_stats_counts_speech_across_paragraphs_and_reports_spread() -> None:
+    with tempfile.TemporaryDirectory(prefix="long-analyze-prose-") as tmp:
+        book = Path(tmp) / "跨段对白书"
+        (book / "原文").mkdir(parents=True)
+        (book / "原文" / "原文.txt").write_text(
+            "第1章 开口\n他开口说道：“第一句还没说完，\n第二段接着说，\n第三段才说完。”\n旁人点头。\n\n"
+            "第2章 漏引号\n“这句漏了后引号。\n他转身走远，一路没有回头。\n“这句是完整的。”\n\n"
+            "第3章 句长\n短句。这是一个稍微长一点的句子，用来量句长。\n“好。”\n\n"
+            "第4章 叙述\n山路很长，他走了一整天才看见城门。\n青山不改旧时色，流水常怀故人心。\n一去江湖三十载，归来仍是少年身。\n他念完，自己先笑了。\n\n"
+            "第5章 收尾\n“到了。”\n他抬头看了一眼城楼。\n",
+            encoding="utf-8",
+        )
+        res = build_index(book)
+        require(res.returncode == 0, f"建索引失败：{res.stdout}{res.stderr}")
+
+        two = run(MANAGE, "prose-stats", "--root", book, "--chapters", "1-2", "--format", "json")
+        require(two.returncode == 0, f"prose-stats 失败：{two.stdout}{two.stderr}")
+        ch1, ch2 = json.loads(two.stdout)["chapters"]
+        # 一段话分三个自然段写：引号内三段都算对白（旧算法同段内没有成对引号，算出 0）
+        require(ch1["dialogue_ratio_pct"] > 60, f"跨段对白没有算进去：{ch1}")
+        # 漏打后引号：不能把后面的叙述一路吞成对白
+        require(ch2["dialogue_ratio_pct"] < 70, f"漏引号把叙述吞成了对白：{ch2}")
+        require(ch2["unclosed_quote_resets"] >= 1, f"漏引号应记一次：{ch2}")
+
+        whole = run(MANAGE, "prose-stats", "--root", book, "--chapters", "all", "--format", "json")
+        require(whole.returncode == 0, f"--chapters all 失败：{whole.stdout}{whole.stderr}")
+        payload = json.loads(whole.stdout)
+        require(payload["chapter_count"] == 5, f"全书应量 5 章：{payload}")
+        spread = payload.get("spread") or {}
+        require(
+            {"min", "p25", "median", "p75", "max"} <= set((spread.get("dialogue_ratio_pct") or {}).keys()),
+            f"应给出逐章范围：{spread}",
+        )
+        agg = payload["aggregate"]
+        require(agg["sent_median_chars"] > 0 and agg["sent_le_10_pct"] > 0, f"应量出句长：{agg}")
+        require("dialogue_own_para_pct" in agg, f"应量出对白独立成段占比：{agg}")
+        # 连着两行七言算一首成段的诗，并给出所在章，供文风阶段定点去读
+        verse = payload.get("verse") or {}
+        require(verse.get("blocks") == 1 and verse["examples"][0]["chapter"] == 4, f"诗文统计不对：{verse}")
+
+        table = run(MANAGE, "prose-stats", "--root", book, "--chapters", "all", "--format", "markdown")
+        require(
+            "对话占比逐章范围" in table.stdout and "句长中位数" in table.stdout and "成段诗文" in table.stdout,
+            f"表格缺新指标：{table.stdout}",
+        )
 
 
 def test_subcommand_help_outputs_flags() -> None:

@@ -104,6 +104,27 @@
       "targets": [
         "skills/story-import/scripts/outline_view.js"
       ]
+    },
+    {
+      "name": "prose-world-logic-scan",
+      "source": "skills/story-long-write/scripts/check-world-logic.js",
+      "targets": [
+        "skills/story-review/scripts/check-world-logic.js"
+      ]
+    },
+    {
+      "name": "payoff-health-check",
+      "source": "skills/story-long-write/scripts/check-payoffs.js",
+      "targets": [
+        "skills/story-review/scripts/check-payoffs.js"
+      ]
+    },
+    {
+      "name": "rhythm-health-check",
+      "source": "skills/story-long-write/scripts/check-rhythm.js",
+      "targets": [
+        "skills/story-review/scripts/check-rhythm.js"
+      ]
     }
   ]
 }

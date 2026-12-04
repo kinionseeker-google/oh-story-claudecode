@@ -25,6 +25,11 @@
 | [flow-opening-plan.md](flow-opening-plan.md) | 长篇立项、定设定、人设关系与出卷纲（任务包已切片时优先以任务包为准） |
 | [flow-outline.md](flow-outline.md) | 排或审长篇细纲、黄金三章、钩子与悬念反转节奏 |
 | [flow-drafting.md](flow-drafting.md) | 核对长篇正文笔法、竖屏网感、对话与爽点反应层 |
+| [craft-narrative.md](craft-narrative.md) | 出卷纲、排或审细纲的讲法与详略时读；核对正文讲述顺序时读「落到正文」 |
+| [craft-spectacle.md](craft-spectacle.md) | 建角色卡「招牌与出手」，排或审打斗、亮招与新场景时读 |
+| [craft-worldlogic.md](craft-worldlogic.md) | 定设定建世界常理表、填角色卡「禀赋与禁区」，或核对正文日常细节与人物禀赋时读 |
+| [craft-depth.md](craft-depth.md) | 定设定立主题、配角与对手的打算、势力卡，或出卷纲排人物弧线与「主角不在场时」时读 |
+| [craft-payoff.md](craft-payoff.md) | 出大纲、卷纲排全书高潮、本卷高潮场景与伏笔表，或排细纲标「埋与收」、核对伏笔回收时读 |
 | [benchmark-recall.md](benchmark-recall.md) | 有外部对标或任务包点名召回时读；无对标时不读 |
 | [long-quality.md](long-quality.md) | 黄金三章、连载节奏、读者期待与后手储备审查 |
 
