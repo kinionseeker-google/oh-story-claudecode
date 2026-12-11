@@ -1,3 +1,30 @@
+> ## 本复刻的改动
+>
+> 这是 [zenstory-ai/oh-story-claudecode](https://github.com/zenstory-ai/oh-story-claudecode) 的复刻。`main` 分支与原版一致；下面这些改动都在你现在看到的 `feat/craft-spectacle-narrative` 分支上，基于原版 v0.13.0。
+>
+> 改动的起因是一本写到 470 章的书暴露出的问题：叙述像流水账、细纲比正文长、审稿只查对错不查好坏、伏笔谜面被进展覆盖、没有低谷所以高潮立不起来、时间线大到读不动。
+>
+> **长篇写作（story-long-write）**
+> - 新增五份技法手册：讲法与详略松紧、出手与场面、世界常理与禀赋、主题与人物弧线、高潮与伏笔。
+> - 细纲各块按功能分工，加「这章的讲法」「详略」「松紧」「埋与收」等栏；大纲加「全书高潮」，卷纲加「本卷高潮场景」「人物弧线」「主角不在场时」「松紧排布」。
+> - 角色卡加招牌与出手、禀赋与禁区、说话的底色；新增势力卡和诗文典故库模板。
+> - 追踪：伏笔分「埋的是什么／最新进展」并可按卷回收；角色快照加身体与随身物；时间线按了结与否归档。
+> - 新脚本：`check-world-logic`、`check-setting-depth`、`check-payoffs`、`check-rhythm`。
+>
+> **拆书（story-long-analyze）**
+> - 逐章提取加讲法、日常用词、出手记录、场外行动、取舍、分场等可选字段；汇总讲法、世界常理起步表、出手与场面、节奏统计。
+> - 文风统计修了跨段对白漏算，加句长、对白独立成段、诗文频率。
+>
+> **审稿（story-review）**
+> - 评分表加人物、主题、世界自转、身体与随身物等维度；加整卷四查与段审。
+>
+> **新增：Cindy 插件「写作现场」**（[`plugins/story-studio/`](plugins/story-studio/)）
+> - 写正文时在任务旁边实时看助手写到哪、改了什么；选中一句话就能提修改。
+> - 自己整篇改稿，保存时上一版留底、可撤回。
+> - 设定页：按卷看人物关系、势力、角色卡、境界、地点、伏笔。
+>
+> 每项改动的问题、取舍与后果，见 `.agents/notes/implemented/` 下 2026-12-03、2026-12-04 的记录。以下是原版说明。
+
 <p align="center">
   <img src="https://raw.githubusercontent.com/zenstory-ai/zenstory/main/apps/web/public/brand/zenstory-ai-mark.svg" alt="" width="76" height="76">
 </p>
