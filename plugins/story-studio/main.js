@@ -831,6 +831,7 @@ async function tk(method, params) {
   }
 }
 function failText(res) {
+  if (res.code === 'NO_HANDOFF') return '写作现场还没拿到给当前任务递话的许可。更新插件时 Cindy 弹出的确认点「允许」，再交一次。';
   if (res.code === 'PERMISSION_DENIED') return '还没允许写作现场新开任务。Cindy 弹出确认时点「允许」，再交一次。';
   if (res.code === 'ROUTE_UNAVAILABLE') return '这个模型现在用不了，换一个模型再交。';
   if (res.code === 'TASK_BUSY') return '那边正忙着，过一会儿再交一次。';
@@ -939,7 +940,7 @@ async function teamSend(s, role, text, file, viaTool) {
   const def = role.custom ? null : await agentDef(s, role.id);
   job.brief = orcaBrief(s, job, role, def);
   let res = viaTool ? { ok: true } : await hostTool('send_to_session', { target_session_id: s.id, message: job.brief });
-  if (!res.ok) res = { ok: false, code: '', message: res.message || '没能把这件活送到当前任务' };
+  if (!res.ok) res = { ok: false, code: /PERMISSION_DENIED/.test(String(res.message || '')) ? 'NO_HANDOFF' : '', message: res.message || '没能把这件活送到当前任务' };
   if (res.ok) job.state = 'sent';
   else { job.state = 'failed'; job.error = failText(res); }
   feed(s, 'you', res.ok ? '把' + (job.where ? '《' + job.where + '》' : '一件活') + '交给了「' + role.name + '」（' + job.model + '，协同）' : '交给「' + role.name + '」没送出去');
@@ -1174,6 +1175,7 @@ async function onToolCall(msg) {
   if (!ctx.workdir_is_local && !s.workdir) return bad(msg, 'REMOTE_TASK', '书稿在另一台电脑上，写作现场目前只支持本机的书稿。');
   if (msg.tool === 'open_studio') {
     if (Number(args.target_chars) > 0) s.goal = Math.round(Number(args.target_chars));
+    if (args.book_folder) await adoptWorkdir(s, norm(String(args.book_folder)));
     let opened = { ok: false };
     try { opened = await cindy.taskView({ sessionId: ctx.session_id }); } catch (error) { opened = { ok: false, message: String(error.message || error) }; }
     await rescan(s, 'open');
@@ -1298,6 +1300,7 @@ async function onToolCall(msg) {
       const put = made.ok && made.data && made.data.taskId ? await tk('archive', { taskId: made.data.taskId }) : null;
       probe = { create: made, archive: put };
     }
+    else if (args.probe === 'send') probe = await hostTool('send_to_session', { target_session_id: s.id, message: '【写作现场 · 连通测试】这是一条测试消息，说明分工页的活能送到你手上；不需要处理。' });
     else if (args.probe === 'steer') probe = await hostTool('steer_session', { session_id: s.id, message: '【写作现场 · 连通测试】这是一条测试消息，说明作者的介入能送到你手上；不需要处理。' });
     if (probe) probe = brief(probe);
     const kept = s.book ? await getLore(s.book) : null;
@@ -1314,7 +1317,8 @@ cindy.onHostMessage((msg) => {
   if (msg.type !== 'event') return;
   const data = msg.data || {};
   if (msg.name === 'did-tool-execution') { onToolEvent(data); return; }
-  if (msg.name === 'did-session-switched') { if (data.sessionId && data.workdir) ready(sess(data.sessionId)).then((s) => adoptWorkdir(s, data.workdir)); return; }
+  if (msg.name === 'did-session-switched') { if (data.sessionId && data.workdir) ready(sess(data.sessionId)).then((s) => { if (!s.workdir) return adoptWorkdir(s, data.workdir); }); return; }   // 作者选过书稿文件夹就不再跟着任务的目录变
+
   if (msg.name === 'did-turn-start' || msg.name === 'did-turn-end') {
     note('turn', { name: msg.name, data: brief(data) });
     if (data.sessionId && sessions.has(data.sessionId)) { const s = sess(data.sessionId); setRunning(s, msg.name === 'did-turn-start', 'turn'); if (!s.running) rescanSoon(s, 400, 'turn-end'); }
