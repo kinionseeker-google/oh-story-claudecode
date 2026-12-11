@@ -598,6 +598,11 @@ async function noteAct(s, m) {
     n.state = 'closed'; n.result = '已接受';
     if (doc) for (const c of doc.changes) if (c.id === n.change) c.state = 'ok';
     feed(s, 'you', '接受了这次修改');
+  } else if (m.act === 'ignore') {
+    // 作者自己已经处理过（比如手动改好了）：不管这条走到哪一步，直接了结
+    n.state = 'closed'; n.result = '已忽略'; n.error = '';
+    if (doc) for (const c of doc.changes) if (c.id === n.change) c.state = 'ok';
+    feed(s, 'you', '忽略了一条' + KIND_NAME[n.kind]);
   } else if (m.act === 'send-now') {
     const ok = await sendNow(s, n, n.pendingText || noteMessage(s, n));
     feed(s, 'you', ok ? '把这条介入交给助手，助手会开工处理' : '没送出去，稍后再试');

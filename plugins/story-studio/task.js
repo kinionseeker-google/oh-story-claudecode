@@ -348,7 +348,7 @@
     if (n.state === 'closed') return h + `</div>`;
     if (n.before && n.after && ui.openDiff['n' + n.id]) h += diffBox(n.before, n.after);
     if (ui.replyFor && ui.replyFor.id === n.id) {
-      return h + `<textarea data-reply placeholder='${ui.replyFor.act === 'redo' ? '哪里不对，想怎么改' : '你的决定'}'></textarea><div class='ops'><button class='btn primary' data-a='reply-send'>送给助手</button><button class='btn' data-a='reply-cancel'>取消</button></div></div>`;
+      return h + `<textarea data-reply placeholder='${ui.replyFor.act === 'redo' ? '哪里不对，想怎么改' : '你的决定'}'></textarea><div class='ops'><button class='btn primary' data-a='reply-send'>送给助手</button><button class='btn' data-a='reply-cancel'>取消</button><button class='btn' data-a='ignore'>忽略</button></div></div>`;
     }
     const ops = [];
     const diffBtn = n.before && n.after ? `<button class='btn' data-a='diff'>${ui.openDiff['n' + n.id] ? '收起对照' : '看对照'}</button>` : '';
@@ -358,6 +358,8 @@
     else if (n.state === 'ask' && n.kind === 'lock') ops.push(diffBtn, `<button class='btn' data-a='restore'>恢复我的原文</button>`, `<button class='btn' data-a='accept'>就按助手改的</button>`);
     else if (n.state === 'ask') ops.push(`<button class='btn primary' data-a='decide'>我来定</button>`, `<button class='btn' data-a='accept'>算了，不改</button>`);
     else if (n.state === 'declined') ops.push(`<button class='btn' data-a='accept'>知道了</button>`, `<button class='btn' data-a='redo'>还是要改</button>`);
+    // 不管走到哪一步都能忽略：作者自己手动改好了，就不必再走接受或退回
+    if (!['held', 'sent'].includes(n.state)) ops.push(`<button class='btn' data-a='ignore'>忽略</button>`);
     return h + `<div class='ops'>${ops.join('')}</div></div>`;
   }
   function drawNotes() {
@@ -381,7 +383,7 @@
     else if (a === 'redo' || a === 'decide') { ui.replyFor = { id, act: a }; drawNotes(); }
     else if (a === 'reply-cancel') { ui.replyFor = null; drawNotes(); }
     else if (a === 'reply-send') { const text = $('#cards textarea[data-reply]').value.trim(); if (!text) return; post('note-act', { id, act: ui.replyFor.act, text }); ui.replyFor = null; drawNotes(); }
-    else post('note-act', { id, act: a });
+    else { if (a === 'ignore' && ui.replyFor && ui.replyFor.id === id) ui.replyFor = null; post('note-act', { id, act: a }); }
   });
   function compose(kind, quote, scope) {
     ui.compose = { scope: scope || 'text', quote: String(quote || ''), path: st && st.doc ? st.doc.path : '' };
