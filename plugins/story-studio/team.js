@@ -31,7 +31,7 @@ const Team = (function () {
     if (c) h += `<label class='tf'>固定交代<textarea class='rbrief' placeholder='这个角色是干什么的；每次交活都会带上'>${esc(r.brief)}</textarea></label>`;
     h += `<label class='tf'>这次交代<textarea class='rextra' placeholder='${c ? '这一次另外要 TA 做什么（可选）' : '这一次要 TA 做什么；不写就按角色职责处理眼前这一章'}'>${esc(extras[r.id] || '')}</textarea></label>`;
     h += `<div class='ops'><button class='btn primary' data-a='send'${r.route ? '' : ' disabled'}>交给 TA</button>${r.route ? '' : `<span class='hint rwhy'>先选一个模型</span>`}${c ? `<button class='rdel' data-a='del'>${confirmDel === r.id ? '再点一次，确认删掉' : '删掉这个角色'}</button>` : ''}</div>`;
-    if (r.route && r.state === 'ready') h += `<p class='hint tip2'>第一次交活时，会用这个模型新开一个任务来干。</p>`;
+    if (r.route && r.state === 'ready') h += `<p class='hint tip2'>交活时，会在当前任务下用这个模型安排一位协同成员来干，不另开任务。</p>`;
     return h + `</div>`;
   }
   function jobCard(j) {
@@ -42,7 +42,7 @@ const Team = (function () {
     h += `<p class='say'>${esc(j.text)}</p>`;
     if (j.reply) h += `<p class='reply'>${j.unreported ? 'TA 最后说：' : 'TA 回报：'}${esc(j.reply)}</p>`;
     else if (j.state === 'sent' && j.preview) h += `<p class='reply live'>TA 正在说：${esc(j.preview)}</p>`;
-    if (j.state === 'sent' && j.runState === 'waiting') h += `<p class='hint'>去 Cindy 左边的任务列表里打开这个任务，回它一句。</p>`;
+    if (j.state === 'sent' && j.runState === 'waiting') h += `<p class='hint'>在当前任务右侧的协同成员里打开它，回它一句。</p>`;
     if (j.error) h += `<p class='err'>${esc(j.error)}</p>`;
     const ops = [];
     if (['failed', 'done', 'blocked'].includes(j.state)) ops.push(`<button class='btn' data-a='again'>再交一次</button>`);
@@ -67,7 +67,7 @@ const Team = (function () {
     if (!data) { box.hidden = true; wait.hidden = false; return; }
     box.hidden = false; wait.hidden = true;
     $('#tNow').textContent = chapter ? '眼前这一章：《' + chapter.name + '》。交活时会把它一起带上。' : '眼前还没有打开哪一章，交活时只带你写的交代。';
-    const e = $('#tErr'); e.hidden = data.canTasks !== false; e.textContent = data.canTasks === false ? '这个版本的 Cindy 还不支持由插件新开任务，交活会失败。请先更新 Cindy。' : '';
+    const e = $('#tErr'); e.hidden = true; e.textContent = '';
     drawRoles(false); drawJobs();
   }
   // 调出 Cindy 自己的模型选择器；页面调不出来时请后台去开

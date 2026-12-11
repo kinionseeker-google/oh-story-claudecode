@@ -913,26 +913,36 @@ function handoffMessage(s, job, def, attached) {
   lines.push('做完回报：调用插件 ' + PLUGIN + ' 的 report_handoff，id 填 "' + job.id + '"，status 填 done（做完了）/ blocked（卡住了，要作者定），note 写结论。作者会在「写作现场」的分工页看到；没交代的事不要顺手做。');
   return lines.join('\n');
 }
-async function teamSend(s, role, text, file) {
+// 协同：不另开独立任务，交给这个任务里的助手，由它在本任务下起一个协同成员来干
+function orcaBrief(s, job, role, def) {
+  const r = role.route || {};
+  const model = [r.model ? '模型 ' + r.model : '', r.modelGroup ? '模型组 ' + r.modelGroup : '', r.agentKind ? '引擎 ' + r.agentKind : '', r.providerId ? '来源 ' + r.providerId : '', r.effort ? '思考强度 ' + r.effort : '', r.fastMode ? 'Fast' : ''].filter(Boolean).join('，');
+  const lines = ['【作者分工 · 协同 · ' + job.roleName + ' #' + job.id + '】（来自「写作现场」）'];
+  lines.push('作者在「写作现场」的分工页点了「交给 TA」。这件活不由你自己做，也不要另开独立任务：请用 cindy_orca 在当前任务下安排一位协同成员来做。');
+  lines.push('1. 没有协同团队就先建一个；已经有名叫「' + job.roleName + '」的协同成员就接着用它，没有才新建，名字就叫「' + job.roleName + '」。');
+  lines.push('2. 这位成员用作者在分工页选定的模型（' + (job.model || '未标明') + '）：' + (model || '按分工页显示的名字选') + '。先用 cindy_orca 的模型清单对到同一个再建；对不上就停下告诉作者，不要自己换别的模型。');
+  lines.push('3. 把下面「给协同成员的话」原样交给它，不要改写、不要加料。');
+  lines.push('4. 它做完会自己回报到分工页；你只需在它卡住或需要作者定夺时转告作者。');
+  lines.push('—— 给协同成员的话 ——');
+  lines.push(handoffMessage(s, job, def, false));
+  return lines.join('\n');
+}
+async function teamSend(s, role, text, file, viaTool) {
   const T = teamOf(s);
   const job = { id: 'T' + (++T.seq) + now().toString(36).slice(-3), role: role.id, roleName: role.name, custom: !!role.custom || undefined, model: routeLabel(role.route), target: '', runId: '', runState: '',
     file, where: file ? chapterName(file) : '', text, at: now(), state: 'sending', reply: '', preview: '', error: '', from: s.id };
   T.jobs.push(job);
   if (T.jobs.length > 60) T.jobs.splice(0, T.jobs.length - 60);
   emit(s);
-  let res = await ensureTask(s, T, role);
-  if (res.ok) {
-    job.target = role.task.taskId;
-    const def = role.custom ? null : await agentDef(s, role.id);
-    const caps = await tk('capabilities');
-    const attached = !!(def && def.text.length <= 30000 && caps.ok && caps.data && caps.data.messageContext === true);
-    res = await tk('send', Object.assign({ taskId: role.task.taskId, expectedRevision: role.task.revision, requestKey: 'ss-job-' + job.id + '-' + safeId(s.id).slice(0, 24), text: handoffMessage(s, job, def, attached) },
-      attached ? { context: '【角色规定 · ' + role.id + '】\n' + def.text } : {}));
-    if (res.ok && res.data) { job.runId = String(res.data.runId || ''); if (res.data.revision !== undefined) role.task.revision = res.data.revision; }
-  }
+  // 协同交接：消息送到这个任务，由这里的助手起协同成员；作者在对话里点名时（viaTool）直接把话回给它
+  job.orca = true;
+  const def = role.custom ? null : await agentDef(s, role.id);
+  job.brief = orcaBrief(s, job, role, def);
+  let res = viaTool ? { ok: true } : await hostTool('send_to_session', { target_session_id: s.id, message: job.brief });
+  if (!res.ok) res = { ok: false, code: '', message: res.message || '没能把这件活送到当前任务' };
   if (res.ok) job.state = 'sent';
   else { job.state = 'failed'; job.error = failText(res); }
-  feed(s, 'you', res.ok ? '把' + (job.where ? '《' + job.where + '》' : '一件活') + '交给了「' + role.name + '」（' + job.model + '）' : '交给「' + role.name + '」没送出去');
+  feed(s, 'you', res.ok ? '把' + (job.where ? '《' + job.where + '》' : '一件活') + '交给了「' + role.name + '」（' + job.model + '，协同）' : '交给「' + role.name + '」没送出去');
   saveTeams(T);
   emit(s);
   if (res.ok) setTimeout(() => refreshTeam(s), 1500);
@@ -1199,10 +1209,10 @@ async function onToolCall(msg) {
     if (!role.route) return bad(msg, 'NO_MODEL', '「' + role.name + '」还没选模型，请作者先在分工页选一个。');
     const ask = String(args.ask || '').trim().slice(0, 4000);
     if (!ask) return bad(msg, 'NO_ASK', '要写清这次交代什么。');
-    await teamSend(s, role, role.custom && role.brief ? role.brief + '\n这次另外交代：' + ask : ask, norm(args.chapter || ''));
+    await teamSend(s, role, role.custom && role.brief ? role.brief + '\n这次另外交代：' + ask : ask, norm(args.chapter || ''), true);
     const job = T.jobs[T.jobs.length - 1];
     if (!job || job.state === 'failed') return bad(msg, 'FAILED', '没送出去：' + ((job && job.error) || '原因不明'));
-    return done(msg, { id: job.id, role: role.name, model: job.model, state: '已交出去，正在做', note: '用 get_team 看进展；对方做完会在分工页回报。' });
+    return done(msg, { id: job.id, role: role.name, model: job.model, state: '已记到分工页，等你安排协同成员', next: job.brief });
   }
   if (msg.tool === 'get_team') {
     await teamsReady();
