@@ -1,0 +1,46 @@
+/* 写作现场 · 分工页 */
+.team{display:none}
+body[data-view='team'] .rail,body[data-view='team'] .text,body[data-view='team'] .side,body[data-view='team'] .lore{display:none}
+body[data-view='team'] .team{display:block;grid-column:1/-1;padding:22px 26px 80px}
+.tm{max-width:1000px;margin:0 auto}
+.thead{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
+.thead b{display:block;font-size:16px;margin-bottom:4px}
+.thead .hint{margin:0;max-width:620px;line-height:1.6}
+.tnow{margin:12px 0 0;color:var(--ink2);font-size:12.5px}
+.tgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr));gap:12px;margin:14px 0 28px;align-items:start}
+.tgrid>.card{min-width:0}
+.tgrid .card{margin:0}
+.role .hd{margin-bottom:6px}
+.rtitle{font-size:14px;color:var(--ink);min-width:0}
+.rtitle small{display:block;font-weight:400;font-size:11px;color:var(--ink3);letter-spacing:.02em}
+.rduty{margin:0 0 10px;color:var(--ink2);font-size:12.5px;line-height:1.6}
+.rwhy{margin:0}
+.rauto{margin:-4px 0 10px}
+.rauto .link{font-weight:400}
+.role .rname{flex:1;min-width:0;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--ink);font:600 14px var(--ui);padding:3px 6px;margin-left:-6px}
+.role .rname:hover,.role .rname:focus{border-color:var(--line);background:var(--bg)}
+.tf{display:block;font-size:11.5px;color:var(--ink3);margin:0 0 10px}
+.tf select,.tf input,.tf textarea{display:block;width:100%;box-sizing:border-box;margin:4px 0 0;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:13px/1.6 var(--ui);padding:6px 8px}
+.rpick{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;margin:4px 0 0;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:13px/1.6 var(--ui);padding:6px 10px;text-align:left}
+.rpick:hover{border-color:var(--ink3)}
+.rpick span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.rpick.empty span{font-weight:400;color:var(--ink3)}
+.rpick i{flex:none;font-style:normal;color:var(--ink3)}
+.job .reply.live{background:var(--live-soft);color:var(--ink2)}
+.tf textarea{min-height:64px;resize:vertical}
+.role .ops{align-items:center;gap:10px}
+.role .rdel{margin-left:auto}
+.role.mine{border-style:dashed}
+.role .rdel{color:var(--ink3);font-size:12px;padding:4px 2px}
+.role .rdel:hover{color:var(--accent);text-decoration:underline}
+.role .btn.primary{padding:6px 18px;font-weight:600}
+.role .reply,.role .err{margin:0 0 10px;font-size:12.5px;line-height:1.6;overflow-wrap:anywhere}
+.team .btn[disabled]{opacity:.45;cursor:default;pointer-events:none}
+.tip2{margin:8px 0 0}
+.tjobs{max-width:680px}
+.job .hd{align-items:flex-start}
+.job .hd>span:first-child{min-width:0;overflow-wrap:anywhere}
+.job .say{white-space:pre-wrap;overflow-wrap:anywhere}
+.job .reply{white-space:pre-wrap;overflow-wrap:anywhere}
+@media (max-width:1039px){body[data-view='team'] .team{padding:16px 14px 80px}.tjobs{max-width:none}}
+@media (max-width:460px){.thead{flex-direction:column;gap:10px}}

@@ -1,0 +1,230 @@
+{
+  "schemaVersion": 3,
+  "minCindyVersion": "0.1.160",
+  "id": "story-studio",
+  "name": "写作现场",
+  "description": "在任务旁边实时看助手写到哪、改了什么；选中一句话就能提修改，助手改完给你看对照；也能自己挑一篇稿子整篇改，保存时上一版留底、可撤回，还能在选好的文件夹里直接新建文档；还能查人物、势力、境界、地点和伏笔，并给项目里定好的几个写作角色各选一个模型，由你点了才交活。",
+  "whenToUse": "写小说正文、续写、日更、改章、回炉，需要让作者实时看到落笔并能随时介入时找我；收到「作者介入」「作者叫停」「作者退回重改」的消息、需要查看或回报介入处理结果时找我；作者要打开写作现场，或要查看、整理人物关系、势力、角色卡、境界、地点、伏笔的设定图时找我；收到「作者分工」的消息、需要查看作者排的分工或回报交给自己的活时找我。",
+  "version": "1.6.1",
+  "entry": "main.js",
+  "launch": "resident",
+  "command": "写作现场",
+  "taskView": {
+    "title": "写作现场",
+    "html": "task.html"
+  },
+  "subscribe": {
+    "topics": [
+      "tool-execution",
+      "task-state",
+      "session",
+      "turn"
+    ]
+  },
+  "agent": {
+    "tasks": true,
+    "hostTools": [
+      "control"
+    ]
+  },
+  "sessionContext": true,
+  "fs": true,
+  "pick": true,
+  "tools": [
+    {
+      "name": "open_studio",
+      "description": "在当前任务右侧打开「写作现场」，作者可以实时看到正文落笔并随时介入。开始写正文前调用一次；返回里带着作者还没处理的介入。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "target_chars": {
+            "type": "number",
+            "description": "这一章计划写多少字（可选），用来显示进度"
+          }
+        }
+      }
+    },
+    {
+      "name": "list_interventions",
+      "description": "看作者在「写作现场」里留下、还没处理的介入（指定修改、批注、叫停）和上锁的段落。每写完一场、开下一场之前调用。",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "resolve_intervention",
+      "description": "回报一条作者介入的处理结果，作者会在「写作现场」里看到。改了正文时带上改前、改后的原文，作者能直接看对照。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "介入编号，例如 A3"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "done",
+              "needs_decision",
+              "declined"
+            ],
+            "description": "done=已按要求改；needs_decision=和细纲或设定冲突，要作者定；declined=没改"
+          },
+          "note": {
+            "type": "string",
+            "description": "一句话说明：改了什么，或为什么没改，或需要作者定什么"
+          },
+          "before": {
+            "type": "string",
+            "description": "改前的原文（可选）"
+          },
+          "after": {
+            "type": "string",
+            "description": "改后的文字（可选）"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "note"
+        ]
+      }
+    },
+    {
+      "name": "get_lore",
+      "description": "读取「写作现场」设定页里现有的设定图（人物、关系、势力、境界、地点、伏笔），并返回填写格式。整理设定图之前先调用。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "book": {
+            "type": "string",
+            "description": "书名（文件夹名）；不填就是当前这本"
+          }
+        }
+      }
+    },
+    {
+      "name": "set_lore",
+      "description": "把整理好的设定图写进「写作现场」的设定页。可以只传要更新的栏目，传了的栏目整栏替换。内容多时先写成任务文件夹里的 .json 文件，用 file 传路径。只写大纲、设定、追踪记录里有依据的内容。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "book": {
+            "type": "string",
+            "description": "书名（文件夹名）；不填就是当前这本"
+          },
+          "lore": {
+            "type": "object",
+            "description": "设定图，格式见 get_lore 返回的 format；和 file 二选一"
+          },
+          "replace": {
+            "type": "boolean",
+            "description": "true=清空原有设定图后重写；缺省只替换传入的栏目"
+          },
+          "file": {
+            "type": "string",
+            "description": "任务文件夹里的设定图 .json 文件（相对路径或完整路径）；和 lore 二选一"
+          }
+        }
+      }
+    },
+    {
+      "name": "get_team",
+      "description": "看作者在「写作现场」分工页里排的分工：有哪些角色、各用哪个模型，交给当前任务、还没回报的活，以及从当前任务交出去的活各自的进展。收到「作者分工」消息、或不确定该不该自己动手时调用。",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "hand_off",
+      "description": "作者在对话里明确说「交给某某」时，替作者按分工页上给这个角色设好的模型把一件活交出去，效果和作者在分工页点「交给 TA」一样。只在作者开口点名时调用，不要自己决定派活。交出去以后用 get_team 看进展。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "description": "角色的名字或编号，例如 故事架构师 或 story-architect"
+          },
+          "ask": {
+            "type": "string",
+            "description": "这次交代的内容，写清要读哪些文件（完整路径）、交什么、写到哪"
+          },
+          "chapter": {
+            "type": "string",
+            "description": "这件活针对的章节文件（完整路径，可选）"
+          }
+        },
+        "required": [
+          "role",
+          "ask"
+        ]
+      }
+    },
+    {
+      "name": "report_handoff",
+      "description": "回报一件作者通过「写作现场」分工页交过来的活，作者会在分工页看到结论。做完或卡住时各回报一次。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "这件活的编号，在「作者分工」消息的标题里，例如 T3k2f"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "done",
+              "blocked"
+            ],
+            "description": "done=做完了；blocked=卡住了，要作者定"
+          },
+          "note": {
+            "type": "string",
+            "description": "结论：做了什么、结果在哪，或卡在哪、要作者定什么"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "note"
+        ]
+      }
+    },
+    {
+      "name": "diagnose",
+      "description": "排查「写作现场」不更新、介入没送到等问题时用：返回这个任务的连接情况和最近收到的动作记录。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "number",
+            "description": "返回最近多少条记录，缺省 15"
+          },
+          "role": {
+            "type": "string",
+            "description": "配合 probe=newtask：用这个角色的项目默认模型来开那个空任务，例如 narrative-writer"
+          },
+          "probe": {
+            "type": "string",
+            "enum": [
+              "runtime",
+              "steer",
+              "tasks",
+              "models",
+              "newtask"
+            ],
+            "description": "可选的连通测试：runtime=看能不能查到任务状态；steer=给当前任务送一条测试消息，检查介入能不能送到；tasks=看能不能由插件新开任务、调出模型选择器；models=看各角色的项目默认模型对到了 Cindy 里哪一个；newtask=真开一个空任务再归档，验证新开任务这条路"
+          }
+        }
+      }
+    }
+  ],
+  "node": {
+    "entry": "node/worker.cjs",
+    "protocol": "json-rpc-stdio",
+    "lifecycle": "on-demand",
+    "idleTimeoutSeconds": 600
+  }
+}

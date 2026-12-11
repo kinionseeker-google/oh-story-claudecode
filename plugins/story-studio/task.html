@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang='zh-CN'>
+<head>
+<meta charset='utf-8'>
+<meta name='viewport' content='width=device-width, initial-scale=1'>
+<title>写作现场</title>
+<link rel='stylesheet' href='/task.css'>
+<link rel='stylesheet' href='/team.css'>
+<link rel='stylesheet' href='/docs.css'>
+</head>
+<body data-view='text'>
+<header class='top'>
+<div class='crumb'><b id='crumbT'>写作现场</b><span id='crumbS'>正在连接…</span></div>
+<div class='mode' aria-label='切换页面'><button data-m='text' aria-selected='true'>写作现场</button><button data-m='docs' aria-selected='false'>文档</button><button data-m='team' aria-selected='false'>分工</button><button data-m='lore' aria-selected='false'>设定</button></div>
+<span class='wc' id='wc'></span>
+<span class='pill idle' id='pill'><i></i><span id='pillT'>正在连接</span></span>
+<button class='btn stop' id='stop' hidden>叫停</button>
+<button class='icon' id='theme' aria-label='切换深浅色' title='切换深浅色'><svg width='16' height='16' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='none' stroke='currentColor' stroke-width='1.4'/><path d='M8 2a6 6 0 0 1 0 12z' fill='currentColor'/></svg></button>
+</header>
+<nav class='switch' aria-label='切换栏目'>
+<button data-v='text' aria-selected='true'>正文</button><button data-v='rail' aria-selected='false'>进度</button><button data-v='side' aria-selected='false'>动态与介入</button><button data-v='docs' aria-selected='false'>文档</button><button data-v='team' aria-selected='false'>分工</button><button data-v='lore' aria-selected='false'>设定</button>
+</nav>
+<div class='main'>
+<aside class='pane rail' aria-label='进度' id='rail'></aside>
+<main class='pane text' id='textPane'><article class='sheet' id='sheet'></article></main>
+<aside class='pane side' aria-label='动态与介入'>
+<div class='tabs'><button data-t='feed' aria-selected='true'>动态</button><button data-t='notes' aria-selected='false'>介入<span class='n' id='nb' hidden></span></button></div>
+<div class='tp' id='feedP'>
+<p class='next' id='next'></p>
+<p class='h'>刚才</p>
+<ul class='feed' id='feed'></ul>
+</div>
+<div class='tp' id='notesP' hidden>
+<div class='composer' id='composer' hidden>
+<p class='quote' id='cq'></p>
+<div class='seg'><label><input type='radio' name='kind' value='fix' checked> 指定修改<small>先改这里，再接着写</small></label><label><input type='radio' name='kind' value='note'> 批注<small>这一章写完后处理</small></label></div>
+<textarea id='ct' placeholder='想怎么改，直接说' aria-label='你的要求'></textarea>
+<label class='chk'><input type='checkbox' id='always'> 以后都这样（记进写作习惯）</label>
+<div class='ops'><button class='btn primary' id='send'>送给助手</button><button class='btn' id='cancel'>取消</button></div>
+</div>
+<div id='cards'></div>
+</div>
+</aside>
+<section class='pane docs' aria-label='文档'>
+<div class='dside'>
+<div class='dtools'>
+<input id='dQ' type='search' placeholder='按名字找稿子' aria-label='按名字找稿子'>
+<div class='ops'><button class='btn primary' id='dNew'>新建文档</button><button class='btn' id='dFolder'>换文件夹</button><button class='btn' id='dFresh'>重新找</button></div>
+<div class='dnew' id='dNewBox' hidden>
+<label for='dNewDir'>放在</label><select id='dNewDir' aria-label='放在哪个文件夹'></select>
+<label for='dNewName'>名字</label><input id='dNewName' type='text' maxlength='120' placeholder='比如：第一章 细纲' aria-label='新文档的名字'>
+<p class='dnewmsg' id='dNewMsg' hidden></p>
+<div class='ops'><button class='btn primary' id='dNewGo'>建好并打开</button><button class='btn' id='dNewNo'>取消</button></div>
+</div>
+<p class='droot' id='dRoot'></p>
+</div>
+<div class='dlist' id='dList'></div>
+</div>
+<div class='dmain'>
+<div class='dempty' id='dEmpty'></div>
+<div class='dedit' id='dEdit' hidden>
+<div class='dhead'>
+<button class='btn' id='dLists'>‹ 稿子列表</button>
+<div class='dtitle'><b id='dName'></b><span id='dRel'></span></div>
+<span class='dcount' id='dCount'></span>
+<span class='dstate' id='dState'></span>
+<button class='btn primary' id='dSave' title='Ctrl+S'>保存</button>
+<div class='dvers'><label for='dVer'>旧版</label><select id='dVer'></select><button class='btn' id='dBack'>撤回到这一版</button></div>
+</div>
+<div class='dask' id='dAsk' hidden></div>
+<textarea id='dText' spellcheck='false' aria-label='稿子内容'></textarea>
+</div>
+</div>
+</section>
+<section class='pane team' aria-label='分工'>
+<div class='tm'>
+<p class='hint' id='tWait'>正在读取分工…</p>
+<div id='tBody' hidden>
+<div class='thead'><div><b>分工</b><p class='hint'>前 7 个角色是项目里联动好的，固定不动；你也可以自己再加。每个角色选一个模型，点了「交给 TA」才开工；谁先谁后、交不交，都由你定。</p></div><button class='btn' id='tAdd'>加一个角色</button></div>
+<p class='tnow' id='tNow'></p>
+<p class='err' id='tErr' hidden></p>
+<div class='tgrid' id='tRoles'></div>
+<p class='h'>交出去的活</p>
+<div class='tjobs' id='tJobs'></div>
+</div>
+</div>
+</section>
+<section class='pane lore' aria-label='设定'>
+<div class='lmain'>
+<div class='lbar'>
+<div class='ltabs' id='ltabs'><button data-l='graph' aria-selected='true'>人物关系</button><button data-l='fac' aria-selected='false'>势力</button><button data-l='cards' aria-selected='false'>角色卡</button><i class='sep'></i><button data-l='realm' aria-selected='false'>境界</button><button data-l='place' aria-selected='false'>地点</button><button data-l='fore' aria-selected='false'>伏笔</button></div>
+<input class='lq' id='lq' type='search' placeholder='查人名、势力、地点、伏笔' aria-label='查设定'>
+<label class='chk'><input type='checkbox' id='secret' checked> 显示作者侧的真相</label>
+</div>
+<div id='lempty' hidden></div>
+<div id='lgraph'></div>
+<div id='lfac' hidden></div>
+<div id='lcards' hidden></div>
+<div id='lrealm' hidden></div>
+<div id='lplace' hidden></div>
+<div id='lfore' hidden></div>
+</div>
+<aside class='ldetail' id='ld' aria-label='详情'></aside>
+</section>
+</div>
+<div class='tip' id='tip'></div>
+<div class='pop' id='pop' hidden></div>
+<div class='float' id='float'><button data-k='fix'>指定修改</button><button data-k='note'>批注</button></div>
+<div class='toast' id='toast' hidden></div>
+<script src='/lore.js'></script>
+<script src='/team.js'></script>
+<script src='/docs.js'></script>
+<script src='/task.js'></script>
+</body>
+</html>
